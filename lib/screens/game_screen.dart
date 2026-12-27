@@ -5,6 +5,7 @@ import '../game/game_engine.dart';
 import '../game/game_painter.dart';
 import '../i18n/strings.dart';
 import '../models/game_models.dart';
+import '../services/audio_service.dart';
 
 class GameScreen extends StatefulWidget {
   final GameMode mode;
@@ -29,6 +30,7 @@ class _GameScreenState extends State<GameScreen>
   Duration _lastTick = Duration.zero;
   bool _reportedGameOver = false;
   bool _isNewRecord = false;
+  int _lastRunCredits = 0;
   final FocusNode _focusNode = FocusNode();
   final Set<LogicalKeyboardKey> _pressedKeys = {};
 
@@ -38,14 +40,29 @@ class _GameScreenState extends State<GameScreen>
   @override
   void initState() {
     super.initState();
+    AudioService.instance.configure(
+      music: widget.profile.musicEnabled,
+      sfx: widget.profile.sfxEnabled,
+    );
+
     _engine = GameEngine(
       mode: widget.mode,
       skin: _skin,
+      labLevels: widget.profile.labLevels,
       arenaSize: const Size(400, 800),
       reducedMotion: widget.profile.reducedMotion,
       onHaptic: _handleHaptic,
+      onSfx: (sfx) => AudioService.instance.playSfx(sfx),
+      onBossMusicChanged: (bossActive) {
+        AudioService.instance.playMusic(
+          bossActive ? MusicTrack.boss : MusicTrack.synthwave,
+        );
+      },
     );
 
+    AudioService.instance.playMusic(
+      _engine.activeBoss != null ? MusicTrack.boss : MusicTrack.synthwave,
+    );
     _ticker = createTicker(_onTick)..start();
   }
 
@@ -78,7 +95,10 @@ class _GameScreenState extends State<GameScreen>
 
     if (_engine.status == EngineStatus.gameOver && !_reportedGameOver) {
       _reportedGameOver = true;
-      widget.onRunComplete(_engine.buildSummary()).then((isRecord) {
+      AudioService.instance.stopMusic();
+      final summary = _engine.buildSummary();
+      _lastRunCredits = summary.creditsEarned;
+      widget.onRunComplete(summary).then((isRecord) {
         if (mounted) {
           setState(() => _isNewRecord = isRecord);
         }
@@ -115,20 +135,27 @@ class _GameScreenState extends State<GameScreen>
     setState(() {
       _reportedGameOver = false;
       _isNewRecord = false;
+      _lastRunCredits = 0;
       _engine.reset();
     });
+    AudioService.instance.playMusic(
+      _engine.activeBoss != null ? MusicTrack.boss : MusicTrack.synthwave,
+    );
   }
 
   void _togglePause() {
     if (_engine.status == EngineStatus.playing) {
+      AudioService.instance.pauseMusic();
       setState(() => _engine.status = EngineStatus.paused);
     } else if (_engine.status == EngineStatus.paused) {
+      AudioService.instance.resumeMusic();
       setState(() => _engine.status = EngineStatus.playing);
     }
   }
 
   @override
   void dispose() {
+    AudioService.instance.stopMusic();
     _ticker.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -136,6 +163,9 @@ class _GameScreenState extends State<GameScreen>
 
   @override
   Widget build(BuildContext context) {
+    final prim = _skin.dynamicPrimary(_engine.elapsedTime);
+    final acc = _skin.dynamicAccent(_engine.elapsedTime);
+
     return Scaffold(
       backgroundColor: _skin.bgTop,
       body: KeyboardListener(
@@ -161,7 +191,6 @@ class _GameScreenState extends State<GameScreen>
             _engine.resize(Size(constraints.maxWidth, constraints.maxHeight));
             return Stack(
               children: [
-                // Full-screen 60 FPS Game Canvas + Touch Controls
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onPanUpdate: (details) => _engine.moveByDelta(details.delta),
@@ -172,7 +201,6 @@ class _GameScreenState extends State<GameScreen>
                   ),
                 ),
 
-                // Top HUD
                 SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -182,7 +210,7 @@ class _GameScreenState extends State<GameScreen>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _buildTopHud(),
+                        _buildTopHud(prim, acc),
                         if (_engine.activeBoss != null) ...[
                           const SizedBox(height: 10),
                           _buildBossBar(_engine.activeBoss!),
@@ -192,7 +220,6 @@ class _GameScreenState extends State<GameScreen>
                   ),
                 ),
 
-                // Center Wave Banner
                 if (_engine.bannerTimer > 0 &&
                     _engine.status == EngineStatus.playing)
                   IgnorePointer(
@@ -219,7 +246,7 @@ class _GameScreenState extends State<GameScreen>
                               color: _engine.bannerColor,
                               fontSize: 22,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 3,
+                              letterSpacing: 2.5,
                             ),
                           ),
                         ),
@@ -227,7 +254,6 @@ class _GameScreenState extends State<GameScreen>
                     ),
                   ),
 
-                // Bottom Tactical Ability Controls (Thumb-Friendly)
                 if (_engine.status == EngineStatus.playing)
                   Positioned(
                     right: 16,
@@ -236,24 +262,22 @@ class _GameScreenState extends State<GameScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          _buildNovaButton(),
+                          _buildNovaButton(prim),
                           const SizedBox(height: 14),
-                          _buildDashButton(),
+                          _buildDashButton(acc),
                         ],
                       ),
                     ),
                   ),
 
-                // Roguelite 3-Card Upgrade Overlay
                 if (_engine.status == EngineStatus.choosingUpgrade)
-                  _buildUpgradeOverlay(),
+                  _buildUpgradeOverlay(prim),
 
-                // Pause Overlay
-                if (_engine.status == EngineStatus.paused) _buildPauseOverlay(),
+                if (_engine.status == EngineStatus.paused)
+                  _buildPauseOverlay(prim, acc),
 
-                // Game Over Overlay
                 if (_engine.status == EngineStatus.gameOver)
-                  _buildGameOverOverlay(),
+                  _buildGameOverOverlay(prim),
               ],
             );
           },
@@ -262,12 +286,11 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _buildTopHud() {
+  Widget _buildTopHud(Color prim, Color acc) {
     final p = _engine.player;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Score & Combo
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -275,29 +298,33 @@ class _GameScreenState extends State<GameScreen>
               Text(
                 '${_engine.score}',
                 style: TextStyle(
-                  color: _skin.primary,
+                  color: prim,
                   fontSize: 26,
                   fontWeight: FontWeight.w900,
                   letterSpacing: 1.2,
                 ),
               ),
-              Row(
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
                 children: [
                   _hudChip(
                     '${_str.waveLabel} ${_engine.wave}',
                     const Color(0xFF94A3B8),
                   ),
-                  if (_engine.combo > 1) ...[
-                    const SizedBox(width: 6),
-                    _hudChip('x${_engine.combo}', _skin.accent),
-                  ],
+                  if (_engine.combo > 1)
+                    _hudChip('x${_engine.combo}', acc),
+                  if (_engine.isFeverActive)
+                    _hudChip('🔥 ${_str.feverLabel}', const Color(0xFFFFD60A)),
+                  if (p.overdriveTimer > 0)
+                    _hudChip('⚡ OVERDRIVE', const Color(0xFFFFD60A)),
+                  if (p.slowMoTimer > 0)
+                    _hudChip('⏱️ TIME WARP', const Color(0xFF00F5FF)),
                 ],
               ),
             ],
           ),
         ),
-
-        // HP & Shield pips
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -307,17 +334,17 @@ class _GameScreenState extends State<GameScreen>
                 ...List.generate(
                   p.maxHp,
                   (i) => Padding(
-                    padding: const EdgeInsets.only(left: 4),
+                    padding: const EdgeInsets.only(left: 3),
                     child: Icon(
                       Icons.favorite,
-                      size: 18,
+                      size: 16,
                       color: i < p.hp
                           ? const Color(0xFFFF2A54)
                           : const Color(0x33FFFFFF),
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 InkWell(
                   onTap: _togglePause,
                   borderRadius: BorderRadius.circular(10),
@@ -343,7 +370,7 @@ class _GameScreenState extends State<GameScreen>
               children: List.generate(
                 p.maxShield,
                 (i) => Container(
-                  width: 18,
+                  width: 17,
                   height: 5,
                   margin: const EdgeInsets.only(left: 4),
                   decoration: BoxDecoration(
@@ -363,19 +390,19 @@ class _GameScreenState extends State<GameScreen>
 
   Widget _hudChip(String text, Color color) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: const Color(0x88000000),
+        color: const Color(0x99000000),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withAlpha(150)),
+        border: Border.all(color: color.withAlpha(165)),
       ),
       child: Text(
         text,
         style: TextStyle(
           color: color,
-          fontSize: 11,
+          fontSize: 10.5,
           fontWeight: FontWeight.w800,
-          letterSpacing: 1,
+          letterSpacing: 0.8,
         ),
       ),
     );
@@ -387,7 +414,9 @@ class _GameScreenState extends State<GameScreen>
         ? 'APEX SENTINEL'
         : boss.type == EnemyType.bossHydra
             ? 'CHRONO HYDRA'
-            : 'OMEGA CORE';
+            : boss.type == EnemyType.bossOmega
+                ? 'OMEGA CORE'
+                : 'NEBULA EMPEROR';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -435,7 +464,7 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _buildDashButton() {
+  Widget _buildDashButton(Color acc) {
     final ready = _engine.player.canDash;
     final progress = ready
         ? 1.0
@@ -454,18 +483,16 @@ class _GameScreenState extends State<GameScreen>
               value: progress,
               strokeWidth: 4,
               backgroundColor: const Color(0x33FFFFFF),
-              valueColor: AlwaysStoppedAnimation<Color>(_skin.accent),
+              valueColor: AlwaysStoppedAnimation<Color>(acc),
             ),
             Container(
               width: 58,
               height: 58,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: ready
-                    ? _skin.accent.withAlpha(65)
-                    : const Color(0x88060918),
+                color: ready ? acc.withAlpha(68) : const Color(0x88060918),
                 border: Border.all(
-                  color: ready ? _skin.accent : const Color(0x44FFFFFF),
+                  color: ready ? acc : const Color(0x44FFFFFF),
                   width: 1.6,
                 ),
               ),
@@ -495,7 +522,7 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _buildNovaButton() {
+  Widget _buildNovaButton(Color prim) {
     final ready = _engine.player.canNova;
     final charge = _engine.player.novaCharge.clamp(0.0, 1.0);
 
@@ -511,18 +538,16 @@ class _GameScreenState extends State<GameScreen>
               value: charge,
               strokeWidth: 4,
               backgroundColor: const Color(0x33FFFFFF),
-              valueColor: AlwaysStoppedAnimation<Color>(_skin.primary),
+              valueColor: AlwaysStoppedAnimation<Color>(prim),
             ),
             Container(
               width: 58,
               height: 58,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: ready
-                    ? _skin.primary.withAlpha(80)
-                    : const Color(0x88060918),
+                color: ready ? prim.withAlpha(82) : const Color(0x88060918),
                 border: Border.all(
-                  color: ready ? _skin.primary : const Color(0x44FFFFFF),
+                  color: ready ? prim : const Color(0x44FFFFFF),
                   width: ready ? 2.2 : 1.4,
                 ),
               ),
@@ -552,122 +577,124 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _buildUpgradeOverlay() {
+  Widget _buildUpgradeOverlay(Color prim) {
     return Container(
       color: const Color(0xCC040714),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
       child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _str.waveCleared,
-                style: TextStyle(
-                  color: _skin.primary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 3,
+        child: SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _str.waveCleared,
+                  style: TextStyle(
+                    color: prim,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 3,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _str.chooseUpgrade,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.2,
+                const SizedBox(height: 6),
+                Text(
+                  _str.chooseUpgrade,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.2,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 22),
-              ..._engine.pendingUpgrades.map((opt) {
-                final lvl = _engine.upgradeLevels[opt.type] ?? 0;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: InkWell(
-                    onTap: () => setState(() => _engine.applyUpgrade(opt.type)),
-                    borderRadius: BorderRadius.circular(16),
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0E1533),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: opt.color.withAlpha(190),
-                          width: 1.6,
+                const SizedBox(height: 22),
+                ..._engine.pendingUpgrades.map((opt) {
+                  final lvl = _engine.upgradeLevels[opt.type] ?? 0;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: InkWell(
+                      onTap: () => setState(() => _engine.applyUpgrade(opt.type)),
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0E1533),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: opt.color.withAlpha(190),
+                            width: 1.6,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: opt.color.withAlpha(40),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                opt.iconGlyph,
+                                style: const TextStyle(fontSize: 24),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          opt.title(widget.profile.language),
+                                          style: TextStyle(
+                                            color: opt.color,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                      if (lvl > 0)
+                                        Text(
+                                          'LV ${lvl + 1}',
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    opt.desc(widget.profile.language),
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 48,
-                            height: 48,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: opt.color.withAlpha(40),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              opt.iconGlyph,
-                              style: const TextStyle(fontSize: 24),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        opt.title(widget.profile.language),
-                                        style: TextStyle(
-                                          color: opt.color,
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                      ),
-                                    ),
-                                    if (lvl > 0)
-                                      Text(
-                                        'LV ${lvl + 1}',
-                                        style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  opt.desc(widget.profile.language),
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
-                  ),
-                );
-              }),
-            ],
+                  );
+                }),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildPauseOverlay() {
+  Widget _buildPauseOverlay(Color prim, Color acc) {
     return Container(
       color: const Color(0xCC040714),
       child: Center(
@@ -677,7 +704,7 @@ class _GameScreenState extends State<GameScreen>
           decoration: BoxDecoration(
             color: const Color(0xFF0E1533),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _skin.primary.withAlpha(170)),
+            border: Border.all(color: prim.withAlpha(170)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -692,9 +719,9 @@ class _GameScreenState extends State<GameScreen>
                 ),
               ),
               const SizedBox(height: 22),
-              _overlayButton(_str.resume, _skin.primary, _togglePause),
+              _overlayButton(_str.resume, prim, _togglePause),
               const SizedBox(height: 10),
-              _overlayButton(_str.restart, _skin.accent, _restart),
+              _overlayButton(_str.restart, acc, _restart),
               const SizedBox(height: 10),
               _overlayButton(
                 _str.quit,
@@ -709,12 +736,12 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _buildGameOverOverlay() {
+  Widget _buildGameOverOverlay(Color prim) {
     return Container(
       color: const Color(0xD8040714),
       child: Center(
         child: Container(
-          width: 330,
+          width: 335,
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
             color: const Color(0xFF0E1533),
@@ -758,21 +785,26 @@ class _GameScreenState extends State<GameScreen>
                   letterSpacing: 2,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               Text(
                 '${_engine.score}',
                 style: TextStyle(
-                  color: _skin.primary,
+                  color: prim,
                   fontSize: 42,
                   fontWeight: FontWeight.w900,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               _statRow(_str.runWave, '${_engine.wave}'),
               _statRow(_str.runKills, '${_engine.kills}'),
               _statRow(_str.runMaxCombo, 'x${_engine.maxCombo}'),
-              const SizedBox(height: 22),
-              _overlayButton(_str.restart, _skin.primary, _restart),
+              _statRow(
+                _str.creditsEarned,
+                '+$_lastRunCredits 💎',
+                highlight: const Color(0xFFFFD60A),
+              ),
+              const SizedBox(height: 20),
+              _overlayButton(_str.restart, prim, _restart),
               const SizedBox(height: 10),
               _overlayButton(
                 _str.quit,
@@ -787,7 +819,7 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _statRow(String label, String value) {
+  Widget _statRow(String label, String value, {Color? highlight}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
@@ -796,9 +828,9 @@ class _GameScreenState extends State<GameScreen>
           Text(label, style: const TextStyle(color: Colors.white70)),
           Text(
             value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
+            style: TextStyle(
+              color: highlight ?? Colors.white,
+              fontWeight: FontWeight.w900,
             ),
           ),
         ],

@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:ui';
 import '../models/game_models.dart';
+import '../services/audio_service.dart';
 
 enum HapticCue { light, medium, heavy, victory }
 
@@ -12,7 +13,9 @@ class RunSummary {
   final int kills;
   final int maxCombo;
   final int bossesDefeated;
+  final int creditsEarned;
   final bool usedNova;
+  final bool triggeredFever;
   final GameMode mode;
 
   const RunSummary({
@@ -21,7 +24,9 @@ class RunSummary {
     required this.kills,
     required this.maxCombo,
     required this.bossesDefeated,
+    required this.creditsEarned,
     required this.usedNova,
+    required this.triggeredFever,
     required this.mode,
   });
 }
@@ -29,8 +34,11 @@ class RunSummary {
 class GameEngine {
   final GameMode mode;
   final ShipSkin skin;
+  final Map<LabUpgradeType, int> labLevels;
   final bool reducedMotion;
   final void Function(HapticCue cue)? onHaptic;
+  final void Function(SfxType sfx)? onSfx;
+  final void Function(bool bossActive)? onBossMusicChanged;
 
   late Random _rng;
   Size arenaSize;
@@ -50,6 +58,7 @@ class GameEngine {
   int wave = 1;
   int kills = 0;
   int bossesDefeated = 0;
+  int pickedUpCredits = 0;
   int combo = 1;
   int maxCombo = 1;
   double comboTimer = 0;
@@ -61,15 +70,19 @@ class GameEngine {
   Color bannerColor = const Color(0xFF00F5FF);
 
   bool usedNova = false;
+  bool triggeredFever = false;
+  bool _bossMusicActive = false;
+
   int _nextEnemyId = 1;
   int _enemiesRemainingToSpawn = 0;
   double _spawnTimer = 0;
   double _droneOrbitAngle = 0;
   double _droneFireTimer = 0;
+  double _missileTimer = 1.6;
+  double _bladeOrbitAngle = 0;
   List<UpgradeOption> pendingUpgrades = [];
   final Map<UpgradeType, int> upgradeLevels = {};
 
-  // Keyboard movement vector (for Web/Desktop controls)
   double keyMoveX = 0;
   double keyMoveY = 0;
 
@@ -77,8 +90,11 @@ class GameEngine {
     required this.mode,
     required this.skin,
     required this.arenaSize,
+    this.labLevels = const {},
     this.reducedMotion = false,
     this.onHaptic,
+    this.onSfx,
+    this.onBossMusicChanged,
     int? customSeed,
   }) {
     final seed = customSeed ??
@@ -92,16 +108,20 @@ class GameEngine {
     return date.year * 10000 + date.month * 100 + date.day;
   }
 
+  bool get isFeverActive => combo >= 6;
+  double get bladeOrbitAngle => _bladeOrbitAngle;
+  double get droneOrbitAngle => _droneOrbitAngle;
+
   void _initStars() {
     stars.clear();
     final starRng = Random(42);
-    for (int i = 0; i < 65; i++) {
+    for (int i = 0; i < 72; i++) {
       stars.add(
         StarDot(
           x: starRng.nextDouble(),
           y: starRng.nextDouble(),
-          speed: 0.03 + starRng.nextDouble() * 0.14,
-          size: 0.8 + starRng.nextDouble() * 2.1,
+          speed: 0.035 + starRng.nextDouble() * 0.16,
+          size: 0.8 + starRng.nextDouble() * 2.2,
           brightness: 0.25 + starRng.nextDouble() * 0.75,
         ),
       );
@@ -113,10 +133,58 @@ class GameEngine {
     final oldSize = arenaSize;
     arenaSize = newSize;
     if (oldSize.width > 0 && oldSize.height > 0) {
-      player.pos.x =
-          (player.pos.x / oldSize.width * newSize.width).clamp(24.0, newSize.width - 24.0);
-      player.pos.y =
-          (player.pos.y / oldSize.height * newSize.height).clamp(80.0, newSize.height - 40.0);
+      player.pos.x = (player.pos.x / oldSize.width * newSize.width)
+          .clamp(24.0, newSize.width - 24.0);
+      player.pos.y = (player.pos.y / oldSize.height * newSize.height)
+          .clamp(80.0, newSize.height - 40.0);
+    }
+  }
+
+  void _applyMetaBonuses() {
+    // 1. Permanent Lab Upgrades
+    final hullLvl = labLevels[LabUpgradeType.hullArmor] ?? 0;
+    final plasmaLvl = labLevels[LabUpgradeType.plasmaCore] ?? 0;
+    final empLvl = labLevels[LabUpgradeType.empCapacitor] ?? 0;
+    final thrusterLvl = labLevels[LabUpgradeType.hyperThrusters] ?? 0;
+    final collectorLvl = labLevels[LabUpgradeType.quantumCollector] ?? 0;
+
+    player.maxHp += hullLvl;
+    player.hp = player.maxHp;
+    player.bulletDamage *= (1.0 + plasmaLvl * 0.10);
+    player.novaChargeRate += empLvl * 0.12;
+    player.novaCharge = min(1.0, player.novaCharge + empLvl * 0.10);
+    player.maxDashCooldown *= pow(0.92, thrusterLvl).toDouble();
+    player.creditBonusMultiplier += collectorLvl * 0.15;
+
+    // 2. Ship Skin Passive Perks
+    switch (skin.id) {
+      case ShipSkinId.cyberCyan:
+        break;
+      case ShipSkinId.crimsonAkatsuki:
+        player.bulletDamage *= 1.12;
+        break;
+      case ShipSkinId.emeraldMatrix:
+        player.maxDashCooldown *= 0.85;
+        break;
+      case ShipSkinId.solarGold:
+        player.creditBonusMultiplier += 0.20;
+        break;
+      case ShipSkinId.voidPhantom:
+        player.maxShield += 1;
+        player.shield = player.maxShield;
+        break;
+      case ShipSkinId.cobaltTitan:
+        player.maxHp += 1;
+        player.hp = player.maxHp;
+        break;
+      case ShipSkinId.sapphireDragon:
+        player.baseFireInterval *= 0.88;
+        break;
+      case ShipSkinId.omegaPrism:
+        player.bulletDamage *= 1.10;
+        player.baseFireInterval *= 0.90;
+        player.creditBonusMultiplier += 0.10;
+        break;
     }
   }
 
@@ -137,11 +205,13 @@ class GameEngine {
     player = PlayerEntity(
       pos: Vec2(arenaSize.width * 0.5, arenaSize.height * 0.72),
     );
+    _applyMetaBonuses();
+
     if (mode == GameMode.bossRush) {
       player.bulletStreams = 2;
-      player.maxShield = 2;
-      player.shield = 2;
-      player.novaCharge = 0.6;
+      player.maxShield = max(2, player.maxShield);
+      player.shield = player.maxShield;
+      player.novaCharge = max(0.65, player.novaCharge);
     }
 
     status = EngineStatus.playing;
@@ -149,6 +219,7 @@ class GameEngine {
     wave = 1;
     kills = 0;
     bossesDefeated = 0;
+    pickedUpCredits = 0;
     combo = 1;
     maxCombo = 1;
     comboTimer = 0;
@@ -156,6 +227,8 @@ class GameEngine {
     screenShake = 0;
     hitStop = 0;
     usedNova = false;
+    triggeredFever = false;
+    _bossMusicActive = false;
     _nextEnemyId = 1;
 
     _startWave(1);
@@ -168,6 +241,14 @@ class GameEngine {
     return null;
   }
 
+  int computeTotalCreditsEarned() {
+    final base = pickedUpCredits +
+        (score ~/ 35) +
+        (kills * 2) +
+        (bossesDefeated * 90);
+    return max(10, (base * player.creditBonusMultiplier).round());
+  }
+
   RunSummary buildSummary() {
     return RunSummary(
       score: score,
@@ -175,7 +256,9 @@ class GameEngine {
       kills: kills,
       maxCombo: maxCombo,
       bossesDefeated: bossesDefeated,
+      creditsEarned: computeTotalCreditsEarned(),
       usedNova: usedNova,
+      triggeredFever: triggeredFever,
       mode: mode,
     );
   }
@@ -203,27 +286,31 @@ class GameEngine {
 
     player.dashTimer = 0.22;
     player.dashCooldown = player.maxDashCooldown;
-    player.vel = Vec2(dir.x * 840, dir.y * 840);
+    player.vel = Vec2(dir.x * 860, dir.y * 860);
     final dashLevel = upgradeLevels[UpgradeType.hyperDash] ?? 0;
-    final shockRadius = 115.0 + dashLevel * 28.0;
+    final shockRadius = 118.0 + dashLevel * 28.0;
+    final dashColor = skin.dynamicAccent(elapsedTime);
 
     shockwaves.add(
       ShockwaveEntity(
         pos: player.pos.copy(),
         maxRadius: shockRadius,
-        color: skin.accent,
-        life: 0.32,
+        color: dashColor,
+        life: 0.34,
       ),
     );
-    _spawnBurst(player.pos, skin.accent, 18, speed: 240);
+    _spawnBurst(player.pos, dashColor, 20, speed: 250);
     _addShake(6.5);
     onHaptic?.call(HapticCue.medium);
+    onSfx?.call(SfxType.dash);
 
-    // Slice damage to nearby enemies on dash start
     for (final enemy in List<EnemyEntity>.from(enemies)) {
       if (enemy.pos.distanceTo(player.pos) <= shockRadius + enemy.radius) {
-        _damageEnemy(enemy, player.bulletDamage * (1.8 + dashLevel * 0.45),
-            isDashHit: true);
+        _damageEnemy(
+          enemy,
+          player.bulletDamage * (1.85 + dashLevel * 0.45),
+          isDashHit: true,
+        );
       }
     }
     return true;
@@ -234,15 +321,18 @@ class GameEngine {
 
     usedNova = true;
     player.novaCharge = 0.0;
-    player.invulnTimer = max(player.invulnTimer, 0.9);
+    player.invulnTimer = max(player.invulnTimer, 0.95);
     final novaLevel = upgradeLevels[UpgradeType.novaOverdrive] ?? 0;
-    final blastRadius = max(arenaSize.width, arenaSize.height) * (0.75 + novaLevel * 0.15);
+    final blastRadius =
+        max(arenaSize.width, arenaSize.height) * (0.78 + novaLevel * 0.15);
+    final prim = skin.dynamicPrimary(elapsedTime);
+    final acc = skin.dynamicAccent(elapsedTime);
 
     shockwaves.add(
       ShockwaveEntity(
         pos: player.pos.copy(),
         maxRadius: blastRadius,
-        color: skin.primary,
+        color: prim,
         life: 0.65,
       ),
     );
@@ -250,23 +340,22 @@ class GameEngine {
       ShockwaveEntity(
         pos: player.pos.copy(),
         maxRadius: blastRadius * 0.72,
-        color: skin.accent,
+        color: acc,
         life: 0.5,
       ),
     );
-    _spawnBurst(player.pos, skin.primary, 42, speed: 380);
+    _spawnBurst(player.pos, prim, 46, speed: 390);
     _addShake(15.0);
     hitStop = 0.05;
     onHaptic?.call(HapticCue.heavy);
+    onSfx?.call(SfxType.nova);
 
-    // Clear all enemy projectiles!
     for (final p in projectiles.where((p) => !p.fromPlayer)) {
-      _spawnBurst(p.pos, skin.primary, 3, speed: 90);
+      _spawnBurst(p.pos, prim, 3, speed: 95);
     }
     projectiles.removeWhere((p) => !p.fromPlayer);
 
-    // Massive AoE damage to all enemies
-    final novaDmg = 95.0 + wave * 18.0 + novaLevel * 55.0;
+    final novaDmg = 105.0 + wave * 20.0 + novaLevel * 55.0;
     for (final enemy in List<EnemyEntity>.from(enemies)) {
       if (enemy.pos.distanceTo(player.pos) <= blastRadius) {
         _damageEnemy(enemy, novaDmg);
@@ -277,8 +366,8 @@ class GameEngine {
       FloatingTextEntity(
         pos: Vec2(player.pos.x, player.pos.y - 36),
         text: 'EMP NOVA!',
-        color: skin.primary,
-        fontSize: 20,
+        color: prim,
+        fontSize: 21,
         life: 1.0,
       ),
     );
@@ -294,7 +383,7 @@ class GameEngine {
         player.bulletStreams = min(5, player.bulletStreams + 1);
         break;
       case UpgradeType.overclock:
-        player.baseFireInterval = max(0.08, player.baseFireInterval * 0.80);
+        player.baseFireInterval = max(0.075, player.baseFireInterval * 0.80);
         player.bulletDamage *= 1.15;
         break;
       case UpgradeType.phaseShield:
@@ -303,7 +392,7 @@ class GameEngine {
         player.hp = min(player.maxHp, player.hp + 1);
         break;
       case UpgradeType.hyperDash:
-        player.maxDashCooldown = max(0.85, player.maxDashCooldown * 0.75);
+        player.maxDashCooldown = max(0.80, player.maxDashCooldown * 0.75);
         player.dashCooldown = 0;
         break;
       case UpgradeType.orbitalDrone:
@@ -312,8 +401,14 @@ class GameEngine {
       case UpgradeType.chainLightning:
         player.chainLightningLevel += 1;
         break;
+      case UpgradeType.homingMissiles:
+        player.missileLevel = min(4, player.missileLevel + 1);
+        break;
+      case UpgradeType.plasmaBlades:
+        player.bladeCount = min(4, player.bladeCount + 1);
+        break;
       case UpgradeType.magnetCore:
-        player.magnetRadius += 75;
+        player.magnetRadius += 80;
         player.scoreMultiplierBonus += 0.20;
         break;
       case UpgradeType.novaOverdrive:
@@ -325,7 +420,16 @@ class GameEngine {
     pendingUpgrades = [];
     status = EngineStatus.playing;
     onHaptic?.call(HapticCue.medium);
+    onSfx?.call(SfxType.upgrade);
     _startWave(wave + 1);
+  }
+
+  void _syncBossMusic() {
+    final hasBoss = activeBoss != null;
+    if (hasBoss != _bossMusicActive) {
+      _bossMusicActive = hasBoss;
+      onBossMusicChanged?.call(hasBoss);
+    }
   }
 
   void _startWave(int waveNum) {
@@ -336,53 +440,59 @@ class GameEngine {
       _spawnBoss(waveNum);
       bannerText = 'TITAN WAVE $waveNum';
       bannerColor = const Color(0xFFFF2A54);
-      bannerTimer = 2.2;
-      _addShake(10);
+      bannerTimer = 2.3;
+      _addShake(11);
       onHaptic?.call(HapticCue.heavy);
+      onSfx?.call(SfxType.bossAlert);
     } else {
       _enemiesRemainingToSpawn = 7 + waveNum * 3;
       bannerText = 'WAVE $waveNum';
-      bannerColor = skin.primary;
+      bannerColor = skin.dynamicPrimary(elapsedTime);
       bannerTimer = 1.6;
     }
     _spawnTimer = 0.45;
+    _syncBossMusic();
   }
 
   void _spawnBoss(int waveNum) {
-    final bossIndex = ((mode == GameMode.bossRush ? waveNum : waveNum ~/ 5) - 1) % 3;
+    final bossIndex =
+        ((mode == GameMode.bossRush ? waveNum : waveNum ~/ 5) - 1) % 4;
     final bossType = bossIndex == 0
         ? EnemyType.bossSentinel
         : bossIndex == 1
             ? EnemyType.bossHydra
-            : EnemyType.bossOmega;
+            : bossIndex == 2
+                ? EnemyType.bossOmega
+                : EnemyType.bossEmperor;
 
     final baseHp = mode == GameMode.bossRush
-        ? 520.0 + waveNum * 240.0
-        : 460.0 + waveNum * 135.0;
+        ? 540.0 + waveNum * 250.0
+        : 480.0 + waveNum * 145.0;
 
     final bossColor = bossType == EnemyType.bossSentinel
         ? const Color(0xFFFF2A54)
         : bossType == EnemyType.bossHydra
             ? const Color(0xFFFF9F1C)
-            : const Color(0xFFB5179E);
+            : bossType == EnemyType.bossOmega
+                ? const Color(0xFFB5179E)
+                : const Color(0xFF00F5FF);
 
     enemies.add(
       EnemyEntity(
         id: _nextEnemyId++,
         type: bossType,
         pos: Vec2(arenaSize.width * 0.5, -55),
-        radius: 40,
+        radius: bossType == EnemyType.bossEmperor ? 44 : 40,
         hp: baseHp,
-        speed: 68 + waveNum * 4.0,
-        scoreValue: 850 + waveNum * 180,
+        speed: 70 + waveNum * 4.0,
+        scoreValue: 900 + waveNum * 200,
         color: bossColor,
-        fireTimer: 1.3,
+        fireTimer: 1.25,
       ),
     );
   }
 
   void _spawnRegularEnemy() {
-    // Spawn around top & side edges safely away from player
     final edge = _rng.nextInt(4);
     late Vec2 pos;
     if (edge == 0) {
@@ -403,20 +513,22 @@ class GameEngine {
 
     final roll = _rng.nextDouble();
     EnemyType type;
-    if (wave >= 4 && roll < 0.14) {
+    if (wave >= 4 && roll < 0.13) {
       type = EnemyType.juggernaut;
-    } else if (wave >= 3 && roll < 0.32) {
+    } else if (wave >= 2 && roll < 0.27) {
+      type = EnemyType.pulseBomber;
+    } else if (wave >= 3 && roll < 0.44) {
       type = EnemyType.orbiter;
-    } else if (wave >= 2 && roll < 0.52) {
+    } else if (wave >= 2 && roll < 0.62) {
       type = EnemyType.splitter;
-    } else if (roll < 0.72) {
+    } else if (roll < 0.80) {
       type = EnemyType.sniper;
     } else {
       type = EnemyType.drifter;
     }
 
     final hpScale = 1.0 + (wave - 1) * 0.22;
-    final spdScale = 1.0 + min(0.8, (wave - 1) * 0.05);
+    final spdScale = 1.0 + min(0.85, (wave - 1) * 0.05);
 
     switch (type) {
       case EnemyType.drifter:
@@ -426,7 +538,7 @@ class GameEngine {
           pos: pos,
           radius: 15,
           hp: 34 * hpScale,
-          speed: 112 * spdScale,
+          speed: 114 * spdScale,
           scoreValue: 50,
           color: const Color(0xFF00E5FF),
         ));
@@ -456,6 +568,18 @@ class GameEngine {
           color: const Color(0xFFFF2E93),
         ));
         break;
+      case EnemyType.pulseBomber:
+        enemies.add(EnemyEntity(
+          id: _nextEnemyId++,
+          type: type,
+          pos: pos,
+          radius: 16,
+          hp: 38 * hpScale,
+          speed: 165 * spdScale,
+          scoreValue: 110,
+          color: const Color(0xFFFF5400),
+        ));
+        break;
       case EnemyType.orbiter:
         enemies.add(EnemyEntity(
           id: _nextEnemyId++,
@@ -477,7 +601,7 @@ class GameEngine {
           radius: 25,
           hp: 155 * hpScale,
           speed: 58 * spdScale,
-          scoreValue: 180,
+          scoreValue: 185,
           color: const Color(0xFF9D4EDD),
           fireTimer: 1.9,
         ));
@@ -502,7 +626,6 @@ class GameEngine {
     if (bannerTimer > 0) bannerTimer = max(0, bannerTimer - dt);
     if (screenShake > 0) screenShake = max(0, screenShake - dt * 28);
 
-    // Slow-mo affects enemy motion & enemy bullets
     final worldDt = player.slowMoTimer > 0 ? dt * 0.45 : dt;
 
     _updatePlayer(dt);
@@ -511,11 +634,16 @@ class GameEngine {
     _updateProjectiles(dt, worldDt);
     _updatePickups(dt);
     _updateEffects(dt);
+    _syncBossMusic();
     _checkWaveCompletion();
   }
 
   void _updateStars(double dt) {
-    final boost = player.isDashing ? 3.5 : 1.0;
+    final boost = player.isDashing
+        ? 3.8
+        : isFeverActive
+            ? 2.1
+            : 1.0;
     for (final s in stars) {
       s.y += s.speed * dt * boost;
       if (s.y > 1.05) {
@@ -526,10 +654,9 @@ class GameEngine {
   }
 
   void _updatePlayer(double dt) {
-    // Keyboard movement support (Web/Desktop)
     if (keyMoveX.abs() > 0.01 || keyMoveY.abs() > 0.01) {
       final dir = Vec2(keyMoveX, keyMoveY).normalized();
-      const speed = 340.0;
+      const speed = 350.0;
       player.pos.x =
           (player.pos.x + dir.x * speed * dt).clamp(22.0, arenaSize.width - 22.0);
       player.pos.y =
@@ -550,10 +677,9 @@ class GameEngine {
       player.dashCooldown = max(0, player.dashCooldown - dt);
     }
 
-    // Shield passive regen
     if (player.shield < player.maxShield) {
       player.shieldRegenTimer += dt;
-      if (player.shieldRegenTimer >= 12.0) {
+      if (player.shieldRegenTimer >= 11.5) {
         player.shieldRegenTimer = 0;
         player.shield += 1;
         shockwaves.add(ShockwaveEntity(
@@ -565,7 +691,6 @@ class GameEngine {
       }
     }
 
-    // Combo decay
     if (combo > 1) {
       comboTimer -= dt;
       if (comboTimer <= 0) {
@@ -573,7 +698,6 @@ class GameEngine {
       }
     }
 
-    // Dash motion & slicing
     if (player.dashTimer > 0) {
       player.dashTimer = max(0, player.dashTimer - dt);
       player.pos.x =
@@ -581,7 +705,7 @@ class GameEngine {
       player.pos.y =
           (player.pos.y + player.vel.y * dt).clamp(72.0, arenaSize.height - 34.0);
       player.trail.add(player.pos.copy());
-      if (player.trail.length > 10) player.trail.removeAt(0);
+      if (player.trail.length > 12) player.trail.removeAt(0);
 
       for (final enemy in List<EnemyEntity>.from(enemies)) {
         if (enemy.pos.distanceTo(player.pos) < player.radius + enemy.radius + 14) {
@@ -592,25 +716,49 @@ class GameEngine {
       player.vel.x *= 0.86;
       player.vel.y *= 0.86;
       player.trail.add(player.pos.copy());
-      if (player.trail.length > 6) player.trail.removeAt(0);
+      if (player.trail.length > 7) player.trail.removeAt(0);
     }
 
-    // Auto-aim nearest enemy
     EnemyEntity? target = _findNearestEnemy(player.pos);
     if (target != null) {
-      player.angle = atan2(target.pos.y - player.pos.y, target.pos.x - player.pos.x);
+      player.angle =
+          atan2(target.pos.y - player.pos.y, target.pos.x - player.pos.x);
     } else {
       player.angle = -pi / 2;
     }
 
-    // Auto-fire plasma bolts
+    // Auto-fire plasma bolts (boosted by Overdrive & Hyper Fever!)
     player.fireCooldown -= dt;
     if (target != null && player.fireCooldown <= 0) {
-      final fireInterval = player.overdriveTimer > 0
-          ? player.baseFireInterval * 0.55
-          : player.baseFireInterval;
-      player.fireCooldown = fireInterval;
+      double fireInterval = player.baseFireInterval;
+      if (player.overdriveTimer > 0) fireInterval *= 0.56;
+      if (isFeverActive) fireInterval *= 0.78;
+      player.fireCooldown = max(0.055, fireInterval);
       _firePlayerVolley(player.angle);
+      onSfx?.call(SfxType.laser);
+    }
+
+    // Homing missiles
+    if (player.missileLevel > 0 && enemies.isNotEmpty) {
+      _missileTimer -= dt;
+      if (_missileTimer <= 0) {
+        _missileTimer = max(1.1, 2.3 - player.missileLevel * 0.25);
+        final count = 1 + player.missileLevel;
+        for (int i = 0; i < count; i++) {
+          final spread = (i - (count - 1) / 2) * 0.45;
+          final a = player.angle + spread;
+          projectiles.add(ProjectileEntity(
+            pos: player.pos.copy(),
+            vel: Vec2(cos(a) * 320, sin(a) * 320),
+            radius: 6.0,
+            damage: player.bulletDamage * 1.35,
+            fromPlayer: true,
+            color: const Color(0xFFFF4D6D),
+            life: 3.5,
+            homing: true,
+          ));
+        }
+      }
     }
 
     // Orbital drones
@@ -618,7 +766,7 @@ class GameEngine {
       _droneOrbitAngle += dt * 2.8;
       _droneFireTimer -= dt;
       if (_droneFireTimer <= 0 && enemies.isNotEmpty) {
-        _droneFireTimer = 0.42;
+        _droneFireTimer = 0.40;
         for (int i = 0; i < player.droneCount; i++) {
           final theta = _droneOrbitAngle + (2 * pi * i / player.droneCount);
           final dronePos = Vec2(
@@ -633,14 +781,34 @@ class GameEngine {
             ).normalized();
             projectiles.add(ProjectileEntity(
               pos: dronePos,
-              vel: Vec2(dir.x * 560, dir.y * 560),
+              vel: Vec2(dir.x * 580, dir.y * 580),
               radius: 4.5,
-              damage: player.bulletDamage * 0.65,
+              damage: player.bulletDamage * 0.70,
               fromPlayer: true,
               color: const Color(0xFF00FF88),
             ));
           }
         }
+      }
+    }
+
+    // Orbital plasma sawblades (slice enemies AND intercept enemy bullets!)
+    if (player.bladeCount > 0) {
+      _bladeOrbitAngle += dt * 4.5;
+      for (int i = 0; i < player.bladeCount; i++) {
+        final theta = _bladeOrbitAngle + (2 * pi * i / player.bladeCount);
+        final bladePos = Vec2(
+          player.pos.x + cos(theta) * 62,
+          player.pos.y + sin(theta) * 62,
+        );
+        for (final enemy in List<EnemyEntity>.from(enemies)) {
+          if (bladePos.distanceTo(enemy.pos) < 16 + enemy.radius) {
+            _damageEnemy(enemy, player.bulletDamage * 0.32);
+          }
+        }
+        projectiles.removeWhere(
+          (p) => !p.fromPlayer && bladePos.distanceTo(p.pos) < 17 + p.radius,
+        );
       }
     }
   }
@@ -649,8 +817,11 @@ class GameEngine {
     final streams = player.bulletStreams;
     const spreadStep = 0.12;
     final startAngle = aimAngle - spreadStep * (streams - 1) / 2;
-    final bulletColor =
-        player.overdriveTimer > 0 ? const Color(0xFFFFD60A) : skin.primary;
+    final bulletColor = player.overdriveTimer > 0
+        ? const Color(0xFFFFD60A)
+        : isFeverActive
+            ? skin.dynamicAccent(elapsedTime)
+            : skin.dynamicPrimary(elapsedTime);
 
     for (int i = 0; i < streams; i++) {
       final a = startAngle + i * spreadStep;
@@ -661,9 +832,9 @@ class GameEngine {
             player.pos.x + dir.x * (player.radius + 6),
             player.pos.y + dir.y * (player.radius + 6),
           ),
-          vel: Vec2(dir.x * 650, dir.y * 650),
-          radius: 5.2,
-          damage: player.bulletDamage,
+          vel: Vec2(dir.x * 660, dir.y * 660),
+          radius: isFeverActive ? 5.8 : 5.2,
+          damage: player.bulletDamage * (isFeverActive ? 1.15 : 1.0),
           fromPlayer: true,
           color: bulletColor,
         ),
@@ -674,11 +845,11 @@ class GameEngine {
   void _updateSpawning(double dt) {
     if (_enemiesRemainingToSpawn <= 0) return;
     _spawnTimer -= dt;
-    final maxConcurrent = min(18, 7 + wave * 2);
+    final maxConcurrent = min(19, 7 + wave * 2);
     if (_spawnTimer <= 0 && enemies.length < maxConcurrent) {
       _spawnRegularEnemy();
       _enemiesRemainingToSpawn--;
-      _spawnTimer = max(0.32, 1.15 - wave * 0.055);
+      _spawnTimer = max(0.30, 1.12 - wave * 0.055);
     }
   }
 
@@ -701,6 +872,12 @@ class GameEngine {
         case EnemyType.miniSwarmer:
           enemy.pos.x += dir.x * enemy.speed * dt;
           enemy.pos.y += dir.y * enemy.speed * dt;
+          break;
+
+        case EnemyType.pulseBomber:
+          final accel = dist < 160 ? 1.45 : 1.0;
+          enemy.pos.x += dir.x * enemy.speed * accel * dt;
+          enemy.pos.y += dir.y * enemy.speed * accel * dt;
           break;
 
         case EnemyType.sniper:
@@ -775,11 +952,11 @@ class GameEngine {
         case EnemyType.bossSentinel:
         case EnemyType.bossHydra:
         case EnemyType.bossOmega:
+        case EnemyType.bossEmperor:
           _updateBossBehavior(enemy, dt, dir);
           break;
       }
 
-      // Clamp bosses gently inside arena
       if (enemy.isBoss) {
         enemy.pos.x = enemy.pos.x.clamp(52.0, arenaSize.width - 52.0);
         if (enemy.pos.y > 140) {
@@ -787,10 +964,17 @@ class GameEngine {
         }
       }
 
-      // Check collision with player
       if (enemy.pos.distanceTo(player.pos) < enemy.radius + player.radius - 4) {
         if (!player.isInvulnerable) {
           _damagePlayer();
+          if (enemy.type == EnemyType.pulseBomber) {
+            shockwaves.add(ShockwaveEntity(
+              pos: enemy.pos.copy(),
+              maxRadius: 95,
+              color: const Color(0xFFFF5400),
+              life: 0.35,
+            ));
+          }
           if (!enemy.isBoss) {
             _damageEnemy(enemy, 999);
           }
@@ -804,26 +988,26 @@ class GameEngine {
     if (boss.pos.y < targetY) {
       boss.pos.y += 95 * dt;
     } else {
-      final swaySpeed = boss.hp < boss.maxHp * 0.5 ? 1.7 : 1.05;
+      final swaySpeed = boss.hp < boss.maxHp * 0.5 ? 1.75 : 1.05;
       final desiredX = arenaSize.width * 0.5 +
-          sin(boss.stateTimer * swaySpeed) * (arenaSize.width * 0.30);
+          sin(boss.stateTimer * swaySpeed) * (arenaSize.width * 0.31);
       boss.pos.x += (desiredX - boss.pos.x) * min(1.0, dt * 2.5);
     }
 
     final enraged = boss.hp < boss.maxHp * 0.5;
     boss.fireTimer -= dt;
     if (boss.fireTimer <= 0) {
-      boss.fireTimer = enraged ? 0.95 : 1.35;
-      final pattern = (boss.stateTimer ~/ 3) % 3;
+      boss.fireTimer = enraged ? 0.90 : 1.30;
+      final patternCount = boss.type == EnemyType.bossEmperor ? 4 : 3;
+      final pattern = (boss.stateTimer ~/ 3) % patternCount;
 
       if (pattern == 0) {
-        // Radial neon curtain
         final count = enraged ? 14 : 10;
         for (int i = 0; i < count; i++) {
           final a = boss.stateTimer * 0.9 + (2 * pi * i / count);
           projectiles.add(ProjectileEntity(
             pos: boss.pos.copy(),
-            vel: Vec2(cos(a) * 230, sin(a) * 230),
+            vel: Vec2(cos(a) * 235, sin(a) * 235),
             radius: 6.2,
             damage: 1,
             fromPlayer: false,
@@ -831,23 +1015,21 @@ class GameEngine {
           ));
         }
       } else if (pattern == 1) {
-        // Aimed fan volley
         final baseAngle = atan2(dirToPlayer.y, dirToPlayer.x);
         final shots = enraged ? 7 : 5;
         for (int i = 0; i < shots; i++) {
-          final offset = (i - (shots - 1) / 2) * 0.18;
+          final offset = (i - (shots - 1) / 2) * 0.17;
           final a = baseAngle + offset;
           projectiles.add(ProjectileEntity(
             pos: boss.pos.copy(),
-            vel: Vec2(cos(a) * 290, sin(a) * 290),
+            vel: Vec2(cos(a) * 295, sin(a) * 295),
             radius: 6.0,
             damage: 1,
             fromPlayer: false,
             color: const Color(0xFFFFD60A),
           ));
         }
-      } else {
-        // Dual spiral burst
+      } else if (pattern == 2) {
         for (int i = 0; i < 8; i++) {
           final a = boss.stateTimer * 2.2 + (2 * pi * i / 8);
           projectiles.add(ProjectileEntity(
@@ -859,6 +1041,31 @@ class GameEngine {
             color: const Color(0xFFFF2E93),
           ));
         }
+      } else {
+        // Emperor special: Twin counter-rotating rings + minion summon!
+        for (int i = 0; i < 12; i++) {
+          final a = -boss.stateTimer * 1.8 + (2 * pi * i / 12);
+          projectiles.add(ProjectileEntity(
+            pos: boss.pos.copy(),
+            vel: Vec2(cos(a) * 270, sin(a) * 270),
+            radius: 5.8,
+            damage: 1,
+            fromPlayer: false,
+            color: const Color(0xFF00F5FF),
+          ));
+        }
+        if (enemies.length < 5) {
+          enemies.add(EnemyEntity(
+            id: _nextEnemyId++,
+            type: EnemyType.miniSwarmer,
+            pos: Vec2(boss.pos.x + 35, boss.pos.y + 25),
+            radius: 10,
+            hp: 24 + wave * 3.0,
+            speed: 155,
+            scoreValue: 30,
+            color: const Color(0xFF00F5FF),
+          ));
+        }
       }
     }
   }
@@ -867,6 +1074,33 @@ class GameEngine {
     for (int i = projectiles.length - 1; i >= 0; i--) {
       final p = projectiles[i];
       final stepDt = p.fromPlayer ? dt : worldDt;
+
+      // Homing guidance for player missiles
+      if (p.fromPlayer && p.homing && enemies.isNotEmpty) {
+        final target = _findNearestEnemy(p.pos);
+        if (target != null) {
+          final desired = Vec2(
+            target.pos.x - p.pos.x,
+            target.pos.y - p.pos.y,
+          ).normalized();
+          final currentSpeed = max(380.0, p.vel.length);
+          p.vel.x = (p.vel.x * 0.86 + desired.x * currentSpeed * 0.14);
+          p.vel.y = (p.vel.y * 0.86 + desired.y * currentSpeed * 0.14);
+          final normed = p.vel.normalized();
+          p.vel.x = normed.x * currentSpeed;
+          p.vel.y = normed.y * currentSpeed;
+        }
+        if (_rng.nextDouble() < 0.4) {
+          particles.add(ParticleEntity(
+            pos: p.pos.copy(),
+            vel: Vec2(0, 0),
+            size: 2.6,
+            color: p.color,
+            life: 0.18,
+          ));
+        }
+      }
+
       p.pos.x += p.vel.x * stepDt;
       p.pos.y += p.vel.y * stepDt;
       p.life -= stepDt;
@@ -885,6 +1119,14 @@ class GameEngine {
         for (final enemy in List<EnemyEntity>.from(enemies)) {
           if (p.pos.distanceTo(enemy.pos) < p.radius + enemy.radius) {
             _damageEnemy(enemy, p.damage);
+            if (p.homing) {
+              shockwaves.add(ShockwaveEntity(
+                pos: p.pos.copy(),
+                maxRadius: 56,
+                color: p.color,
+                life: 0.24,
+              ));
+            }
             if (player.chainLightningLevel > 0) {
               _triggerChainLightning(enemy, p.damage * 0.55);
             }
@@ -911,7 +1153,7 @@ class GameEngine {
     int jumped = 0;
     for (final other in List<EnemyEntity>.from(enemies)) {
       if (other.id == source.id) continue;
-      if (other.pos.distanceTo(source.pos) <= 135) {
+      if (other.pos.distanceTo(source.pos) <= 140) {
         lightningArcs.add(LightningArc(
           from: source.pos.copy(),
           to: other.pos.copy(),
@@ -934,97 +1176,129 @@ class GameEngine {
     enemy.hp -= amount;
     enemy.hitFlash = 1.0;
 
-    if (enemy.hp <= 0) {
-      enemies.remove(enemy);
-      kills++;
-      combo = min(12, combo + (isDashHit ? 2 : 1));
-      if (combo > maxCombo) maxCombo = combo;
-      comboTimer = 3.2;
+    if (enemy.hp > 0) {
+      onSfx?.call(SfxType.hit);
+      return;
+    }
 
-      final gained =
-          (enemy.scoreValue * combo * player.scoreMultiplierBonus * (isDashHit ? 1.5 : 1.0))
-              .round();
-      score += gained;
+    enemies.remove(enemy);
+    kills++;
+    final prevCombo = combo;
+    combo = min(15, combo + (isDashHit ? 2 : 1));
+    if (combo > maxCombo) maxCombo = combo;
+    comboTimer = 3.4;
 
-      _spawnBurst(enemy.pos, enemy.color, enemy.isBoss ? 48 : 14,
-          speed: enemy.isBoss ? 320 : 190);
-      floatingTexts.add(FloatingTextEntity(
+    if (combo >= 6 && prevCombo < 6) {
+      triggeredFever = true;
+      bannerText = '🔥 HYPER FEVER x2!';
+      bannerColor = const Color(0xFFFFD60A);
+      bannerTimer = 1.4;
+      onSfx?.call(SfxType.upgrade);
+    } else if (combo == 10 && prevCombo < 10) {
+      bannerText = '⚡ GODLIKE x10!';
+      bannerColor = const Color(0xFFFF2E93);
+      bannerTimer = 1.2;
+    }
+
+    final feverMult = isFeverActive ? 2.0 : 1.0;
+    final gained = (enemy.scoreValue *
+            combo *
+            feverMult *
+            player.scoreMultiplierBonus *
+            (isDashHit ? 1.5 : 1.0))
+        .round();
+    score += gained;
+
+    _spawnBurst(enemy.pos, enemy.color, enemy.isBoss ? 52 : 15,
+        speed: enemy.isBoss ? 340 : 195);
+    floatingTexts.add(FloatingTextEntity(
+      pos: enemy.pos.copy(),
+      text: isDashHit ? '+$gained SLASH!' : '+$gained',
+      color: isDashHit ? skin.dynamicAccent(elapsedTime) : enemy.color,
+      fontSize: enemy.isBoss ? 22 : 13,
+    ));
+
+    if (enemy.isBoss) {
+      bossesDefeated++;
+      hitStop = 0.085;
+      _addShake(18);
+      shockwaves.add(ShockwaveEntity(
         pos: enemy.pos.copy(),
-        text: isDashHit ? '+$gained SLASH!' : '+$gained',
-        color: isDashHit ? skin.accent : enemy.color,
-        fontSize: enemy.isBoss ? 22 : 13,
+        maxRadius: 270,
+        color: enemy.color,
+        life: 0.65,
       ));
-
-      if (enemy.isBoss) {
-        bossesDefeated++;
-        hitStop = 0.08;
-        _addShake(18);
-        shockwaves.add(ShockwaveEntity(
+      onHaptic?.call(HapticCue.victory);
+      onSfx?.call(SfxType.explosion);
+      for (int i = 0; i < 6; i++) {
+        final a = 2 * pi * i / 6;
+        pickups.add(PickupEntity(
+          type: PickupType.credit,
           pos: enemy.pos.copy(),
-          maxRadius: 260,
-          color: enemy.color,
-          life: 0.65,
+          vel: Vec2(cos(a) * 120, sin(a) * 120),
+          value: 25,
         ));
-        onHaptic?.call(HapticCue.victory);
-        // Boss shower of orbs + heal
-        for (int i = 0; i < 8; i++) {
-          final a = 2 * pi * i / 8;
-          pickups.add(PickupEntity(
-            type: PickupType.orb,
-            pos: enemy.pos.copy(),
-            vel: Vec2(cos(a) * 110, sin(a) * 110),
-            value: 35,
+      }
+      pickups.add(PickupEntity(
+        type: PickupType.heal,
+        pos: enemy.pos.copy(),
+        vel: Vec2(0, 40),
+      ));
+    } else {
+      onHaptic?.call(HapticCue.light);
+      onSfx?.call(SfxType.explosion);
+      _addShake(2.4);
+
+      if (enemy.type == EnemyType.splitter) {
+        for (int k = 0; k < 3; k++) {
+          final a = 2 * pi * k / 3;
+          enemies.add(EnemyEntity(
+            id: _nextEnemyId++,
+            type: EnemyType.miniSwarmer,
+            pos: Vec2(enemy.pos.x + cos(a) * 14, enemy.pos.y + sin(a) * 14),
+            radius: 10,
+            hp: 18 + wave * 3.0,
+            speed: 145,
+            scoreValue: 25,
+            color: const Color(0xFFFF70A6),
           ));
         }
+      }
+
+      if (enemy.type == EnemyType.pulseBomber) {
         pickups.add(PickupEntity(
-          type: PickupType.heal,
+          type: PickupType.credit,
           pos: enemy.pos.copy(),
-          vel: Vec2(0, 40),
+          vel: Vec2(0, -25),
+          value: 15,
         ));
       } else {
-        onHaptic?.call(HapticCue.light);
-        _addShake(2.4);
-
-        // Splitter spawns 3 mini swarmers
-        if (enemy.type == EnemyType.splitter) {
-          for (int k = 0; k < 3; k++) {
-            final a = 2 * pi * k / 3;
-            enemies.add(EnemyEntity(
-              id: _nextEnemyId++,
-              type: EnemyType.miniSwarmer,
-              pos: Vec2(enemy.pos.x + cos(a) * 14, enemy.pos.y + sin(a) * 14),
-              radius: 10,
-              hp: 18 + wave * 3.0,
-              speed: 145,
-              scoreValue: 25,
-              color: const Color(0xFFFF70A6),
-            ));
-          }
-        }
-
-        // Drop quantum orb + occasional power-up
         pickups.add(PickupEntity(
-          type: PickupType.orb,
+          type: _rng.nextDouble() < 0.25 ? PickupType.credit : PickupType.orb,
           pos: enemy.pos.copy(),
-          vel: Vec2((_rng.nextDouble() - 0.5) * 60, (_rng.nextDouble() - 0.5) * 60),
+          vel: Vec2(
+            (_rng.nextDouble() - 0.5) * 65,
+            (_rng.nextDouble() - 0.5) * 65,
+          ),
+          value: 10,
         ));
+      }
 
-        final dropRoll = _rng.nextDouble();
-        if (enemy.type == EnemyType.juggernaut || dropRoll < 0.08) {
-          final pRoll = _rng.nextDouble();
-          final pType = pRoll < 0.30
-              ? PickupType.heal
-              : pRoll < 0.58
-                  ? PickupType.overdrive
-                  : pRoll < 0.80
-                      ? PickupType.slowMo
-                      : PickupType.shield;
-          pickups.add(PickupEntity(
-            type: pType,
-            pos: enemy.pos.copy(),
-            vel: Vec2(0, 35),
-          ));
-        }
+      final dropRoll = _rng.nextDouble();
+      if (enemy.type == EnemyType.juggernaut || dropRoll < 0.085) {
+        final pRoll = _rng.nextDouble();
+        final pType = pRoll < 0.30
+            ? PickupType.heal
+            : pRoll < 0.58
+                ? PickupType.overdrive
+                : pRoll < 0.80
+                    ? PickupType.slowMo
+                    : PickupType.shield;
+        pickups.add(PickupEntity(
+          type: pType,
+          pos: enemy.pos.copy(),
+          vel: Vec2(0, 35),
+        ));
       }
     }
   }
@@ -1035,6 +1309,7 @@ class GameEngine {
     combo = 1;
     _addShake(11);
     onHaptic?.call(HapticCue.heavy);
+    onSfx?.call(SfxType.explosion);
 
     if (player.shield > 0) {
       player.shield -= 1;
@@ -1055,10 +1330,11 @@ class GameEngine {
     }
 
     player.hp -= 1;
-    _spawnBurst(player.pos, const Color(0xFFFF2A54), 22, speed: 240);
+    _spawnBurst(player.pos, const Color(0xFFFF2A54), 24, speed: 250);
     if (player.hp <= 0) {
       status = EngineStatus.gameOver;
-      _spawnBurst(player.pos, skin.primary, 52, speed: 340);
+      _spawnBurst(player.pos, skin.dynamicPrimary(elapsedTime), 56, speed: 350);
+      onSfx?.call(SfxType.gameOver);
     }
   }
 
@@ -1076,7 +1352,7 @@ class GameEngine {
 
       if (dist < player.magnetRadius) {
         final pull = toPlayer.normalized();
-        final strength = 440.0 * (1.2 - dist / player.magnetRadius);
+        final strength = 460.0 * (1.2 - dist / player.magnetRadius);
         item.vel.x = pull.x * strength;
         item.vel.y = pull.y * strength;
       } else {
@@ -1089,11 +1365,24 @@ class GameEngine {
 
       if (dist < player.radius + 16) {
         pickups.removeAt(i);
+        onSfx?.call(SfxType.pickup);
         switch (item.type) {
           case PickupType.orb:
             score += (item.value * player.scoreMultiplierBonus).round();
             player.novaCharge =
-                min(1.0, player.novaCharge + 0.065 * player.novaChargeRate);
+                min(1.0, player.novaCharge + 0.068 * player.novaChargeRate);
+            break;
+          case PickupType.credit:
+            final gainedCreds = item.value.round();
+            pickedUpCredits += gainedCreds;
+            player.novaCharge =
+                min(1.0, player.novaCharge + 0.05 * player.novaChargeRate);
+            floatingTexts.add(FloatingTextEntity(
+              pos: player.pos.copy(),
+              text: '+$gainedCreds 💎',
+              color: const Color(0xFFFFD60A),
+              fontSize: 13,
+            ));
             break;
           case PickupType.heal:
             player.hp = min(player.maxHp, player.hp + 1);
@@ -1180,12 +1469,12 @@ class GameEngine {
 
   void _checkWaveCompletion() {
     if (_enemiesRemainingToSpawn == 0 && enemies.isEmpty) {
-      // Offer 3 roguelite upgrades!
       final pool = List<UpgradeOption>.from(UpgradeOption.catalog);
       pool.shuffle(_rng);
       pendingUpgrades = pool.take(3).toList();
       status = EngineStatus.choosingUpgrade;
       onHaptic?.call(HapticCue.victory);
+      onSfx?.call(SfxType.upgrade);
     }
   }
 

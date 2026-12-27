@@ -1,75 +1,55 @@
 <div align="center">
 
-# 🚀 NEON ORBIT
+# 🚀 NEON ORBIT v2.0 — HYPERDRIVE EDITION
 
-### Cyberpunk Arcade Roguelite for **iOS**, **Android** & **Web PWA**
+### Cyberpunk Synthwave Arcade Roguelite for **iOS**, **Android** & **Web PWA**
 
 [![Flutter CI/CD](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml/badge.svg)](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml)
-[![Play Online](https://img.shields.io/badge/Play%20Now-Web%20PWA-00F5FF?style=for-the-badge&logo=googlechrome&logoColor=060918)](https://lex-corp-crypto.github.io/neon-orbit/)
-[![Android APK](https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=060918)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
-[![iOS Build](https://img.shields.io/badge/Download-iOS%20IPA-FFFFFF?style=for-the-badge&logo=apple&logoColor=060918)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
+[![Play Online](https://img.shields.io/badge/🎮_Play_Now-Web_PWA-00F5FF?style=for-the-badge&logo=googlechrome&logoColor=060918)](https://lex-corp-crypto.github.io/neon-orbit/)
+[![Android APK](https://img.shields.io/badge/🤖_Download-Android_APK_v2.0-3DDC84?style=for-the-badge&logo=android&logoColor=060918)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
+[![iOS Build](https://img.shields.io/badge/🍎_Download-iOS_IPA_v2.0-FFFFFF?style=for-the-badge&logo=apple&logoColor=060918)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
 
-**Pilot a hyper-agile neon starfighter at 60 FPS, chain Hyper-Dash slices, unlock roguelite upgrades after every wave, unleash EMP Novas, and take down multi-phase Titan Bosses.**
+**Pilot 8 distinct neon starfighters at 60 FPS with a full original Synthwave soundtrack, permanent Tech Lab upgrades, Hyper Fever x2 mode, Homing Missiles, Orbital Plasma Sawblades & 4 multi-phase Titan Bosses.**
 
 </div>
 
 ---
 
-## ✨ Features
+## 🔥 What's New in v2.0 Hyperdrive Edition
 
-| Feature | Details |
+| System | Upgrades |
 | :--- | :--- |
-| **🎮 60 FPS Native Engine** | Pure Flutter `CustomPainter` + `Ticker` simulation engine — silky smooth on iOS, Android, and Web with zero heavy external game engine bloat. |
-| **🕹️ One-Thumb Mobile Controls** | Smooth relative drag anywhere on screen (your finger never blocks your ship), auto-aim plasma cannons, double-tap or thumb button for **Hyper-Dash**, and **EMP Nova** ultimate. |
-| **🃏 Roguelite Wave Upgrades** | Pick 1 of 3 tactical cards after every wave: *Twin Plasma*, *Fire Overclock*, *Phase Shield*, *Hyper Dash*, *Orbital Drones*, *Chain Lightning*, *Magnet Core*, *Nova Overdrive*. |
-| **👾 6 Enemy Archetypes + 3 Titan Bosses** | Drifters, Laser-Telegraphed Snipers, Splitters, Orbiters, Shielded Juggernauts + **Apex Sentinel**, **Chrono Hydra**, and **Omega Core** multi-phase bosses! |
-| **🔥 3 Game Modes** | **Endless Arcade**, **Daily Challenge** (deterministic global daily seed), and **Boss Rush**. |
-| **🎨 Unlockable Hangar & Medals** | 4 unlockable neon ship skins (*Cyber Cyan*, *Crimson Dawn*, *Emerald Matrix*, *Solar Sovereign*) + 8 persistent achievements + FR/EN language toggle + Haptic feedback. |
+| **🎵 Original Synthwave Soundtrack & SFX** | Full 124 BPM Cyberpunk Synthwave main BGM, 142 BPM **Boss Battle BGM** (auto-switches on Titan waves!), and **9 custom synthesized arcade SFX** (laser, hit, explosion, Hyper-Dash, EMP Nova bass drop, pickup, upgrade chime, boss alert, game over). |
+| **🎨 8 Unique Ship Skins + Passive Perks** | Custom-drawn hulls with live animated previews in the Hangar: *Cyber Cyan*, *Crimson Dawn* (+12% DMG), *Emerald Matrix* (-15% Dash CD), *Solar Sovereign* (+20% Q-Credits), *Void Phantom* (+1 Shield), *Cobalt Valkyrie* (+1 Max HP), *Koryu Blade* (+12% Fire Rate), and Legendary **Chromatic Apex** (live rainbow shifting hull!). |
+| **💎 Q-Credits Economy & Tech Lab** | Collect golden Q-Credits in combat and invest them permanently in 5 Lab upgrades (*Reinforced Hull*, *Plasma Core*, *EMP Capacitor*, *Hyper Thrusters*, *Quantum Collector*) or unlock skins! |
+| **🔥 Hyper Fever x2 & 10 Roguelite Cards** | Hit a **x6 combo** to ignite **HYPER FEVER MODE** (double score, boosted fire rate, pulsing neon screen glow). Now includes **Homing Missiles** and bullet-slicing **Orbital Plasma Sawblades**! |
+| **👾 7 Enemy Types + 4 Titan Bosses** | Adds the explosive **Pulse Bomber** kamikaze drone and the 4th Titan Boss: **NEBULA EMPEROR**! |
+| **🏆 12 Achievements with Q-Credit Rewards** | Unlock persistent medals in FR/EN with instant Q-Credit payouts. |
 
 ---
 
 ## 📲 Download & Install (Android, iOS & Web)
 
 ### 🤖 Android (`.apk`)
-1. Go to the [**Latest GitHub Release**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) and download `neon-orbit-android.apk`.
-2. Open the APK on your Android phone (allow *Install unknown apps* if prompted) and play!
+1. Open [**Releases → Latest (`v2.0.0`)**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) and download `neon-orbit-android.apk`.
+2. Tap the APK on your Android device to install and play!
 
-### 🍎 iOS (`.ipa` or PWA / Xcode)
-- **Option 1 — Instant Install (No PC, Safari PWA):** Open [lex-corp-crypto.github.io/neon-orbit](https://lex-corp-crypto.github.io/neon-orbit/) in Safari → tap **Share** → **Add to Home Screen** (*Sur l'écran d'accueil*). Launches fullscreen like a native app!
-- **Option 2 — Sideload `.ipa` (AltStore / Sideloadly / TestFlight):** Download `neon-orbit-ios-unsigned.ipa` from the [**Latest Release**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) and sign with your Apple ID via AltStore or Sideloadly.
-- **Option 3 — Build with Xcode (macOS):**
-  ```bash
-  flutter pub get
-  flutter build ios --release
-  open ios/Runner.xcworkspace
-  ```
+### 🍎 iOS (`.ipa` or Safari PWA)
+- **Option 1 — 1-Click Safari PWA (No PC needed):** Open [lex-corp-crypto.github.io/neon-orbit](https://lex-corp-crypto.github.io/neon-orbit/) in Safari → **Share** → **Add to Home Screen**.
+- **Option 2 — Native `.ipa` Sideload:** Download `neon-orbit-ios-unsigned.ipa` from [**Releases (`v2.0.0`)**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) and install via AltStore / Sideloadly / Xcode.
 
-### 🌐 Web & Desktop
-Play directly in any browser at **[https://lex-corp-crypto.github.io/neon-orbit/](https://lex-corp-crypto.github.io/neon-orbit/)** (supports mouse drag + `WASD`/Arrow keys, `Space` to Dash, `E`/`Shift` for EMP Nova).
+### 🌐 Play Instantly on Web
+**[https://lex-corp-crypto.github.io/neon-orbit/](https://lex-corp-crypto.github.io/neon-orbit/)** (mouse drag or `WASD`/Arrows, `Space` = Dash, `E`/`Shift` = EMP Nova).
 
 ---
 
-## 🏗️ Architecture
-
-```mermaid
-flowchart LR
-    UI["Screens (Home, Game, Hangar, Medals)"] --> Engine["60 FPS GameEngine (Pure Dart)"]
-    Engine --> Painter["CustomPainter Neon Renderer"]
-    Engine --> Haptics["HapticFeedback Cues"]
-    UI --> Storage["StorageService (SharedPreferences)"]
-    CI["GitHub Actions CI/CD"] --> APK["Android APK Release"]
-    CI --> IPA["iOS IPA Build (macOS)"]
-    CI --> Pages["Web PWA (GitHub Pages)"]
-```
-
----
-
-## 🛠️ Run Locally & Test
+## 🛠️ Local Development & Testing
 
 ```bash
 git clone https://github.com/Lex-corp-crypto/neon-orbit.git
 cd neon-orbit
 flutter pub get
+flutter analyze
 flutter test
 flutter run
 ```
@@ -77,6 +57,4 @@ flutter run
 ---
 
 ## 👨‍💻 Author
-
-Created by **[Amadou H Traoré (@Lex-corp-crypto)](https://github.com/Lex-corp-crypto)** — AI Student, Full-Stack Developer & STEM/Robotics Trainer.
-Portfolio: **[lex-corp-crypto.github.io](https://lex-corp-crypto.github.io)**
+Built by **[Amadou H Traoré (@Lex-corp-crypto)](https://github.com/Lex-corp-crypto)** • Portfolio: **[lex-corp-crypto.github.io](https://lex-corp-crypto.github.io)**
