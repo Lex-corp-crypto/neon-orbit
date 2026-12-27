@@ -1,4 +1,4 @@
-name: Build, Test & Release (Android, iOS & Web)
+name: Build 3D Game & Release (Android APK, iOS IPA & Web 3D)
 
 on:
   push:
@@ -14,70 +14,26 @@ permissions:
   id-token: write
 
 jobs:
-  analyze-and-test:
-    name: Analyze & Test
+  test-and-build-web:
+    name: Test & Build 3D WebGL
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/setup-node@v4
         with:
-          flutter-version: '3.24.5'
-          channel: 'stable'
-          cache: true
-      - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos
-      - run: flutter test
-
-  build-android:
-    name: Build Android APK
-    needs: analyze-and-test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.5'
-          channel: 'stable'
-          cache: true
-      - run: flutter pub get
-      - run: flutter build apk --release
-      - name: Rename APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk neon-orbit-android.apk
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
       - uses: actions/upload-artifact@v4
         with:
-          name: neon-orbit-android-apk
-          path: neon-orbit-android.apk
+          name: web-3d-dist
+          path: dist
 
-  build-ios:
-    name: Build iOS IPA (Unsigned)
-    needs: analyze-and-test
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.5'
-          channel: 'stable'
-          cache: true
-      - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
-      - name: Package Unsigned IPA
-        run: |
-          mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
-          zip -r neon-orbit-ios-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: neon-orbit-ios-ipa
-          path: neon-orbit-ios-unsigned.ipa
-
-  deploy-web:
-    name: Build & Deploy Web PWA (GitHub Pages)
-    needs: analyze-and-test
+  deploy-pages:
+    name: Deploy 3D WebGL to GitHub Pages
+    needs: test-and-build-web
     if: github.ref == 'refs/heads/main'
     concurrency:
       group: pages-neon-orbit
@@ -87,39 +43,88 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/download-artifact@v4
         with:
-          flutter-version: '3.24.5'
-          channel: 'stable'
-          cache: true
-      - run: flutter pub get
-      - run: flutter build web --release --base-href /neon-orbit/
+          name: web-3d-dist
+          path: dist
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: build/web
+          path: dist
       - id: deployment
         uses: actions/deploy-pages@v4
 
+  build-android-apk:
+    name: Build Native Android APK (Capacitor)
+    needs: test-and-build-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+      - name: Build Debug-Signed Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../chrono-merc-3d-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrono-merc-3d-android-apk
+          path: chrono-merc-3d-android.apk
+
+  build-ios-ipa:
+    name: Build Native iOS IPA (Capacitor)
+    needs: test-and-build-web
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync ios
+      - name: Build Unsigned iOS App & Package IPA
+        working-directory: ios/App
+        run: |
+          pod install --repo-update
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build SYMROOT=build
+          mkdir -p Payload
+          cp -r build/Release-iphoneos/App.app Payload/App.app
+          zip -r ../../chrono-merc-3d-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrono-merc-3d-ios-ipa
+          path: chrono-merc-3d-ios-unsigned.ipa
+
   publish-release:
-    name: Publish GitHub Release (APK + IPA)
-    needs: [build-android, build-ios]
+    name: Publish GitHub Release (Android APK + iOS IPA)
+    needs: [build-android-apk, build-ios-ipa]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: neon-orbit-android-apk
+          name: chrono-merc-3d-android-apk
           path: release-assets
       - uses: actions/download-artifact@v4
         with:
-          name: neon-orbit-ios-ipa
+          name: chrono-merc-3d-ios-ipa
           path: release-assets
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            release-assets/neon-orbit-android.apk
-            release-assets/neon-orbit-ios-unsigned.ipa
+            release-assets/chrono-merc-3d-android.apk
+            release-assets/chrono-merc-3d-ios-unsigned.ipa

@@ -1,60 +1,46 @@
 <div align="center">
 
-# 🚀 NEON ORBIT v2.0 — HYPERDRIVE EDITION
+# 🦾 CHRONO MERC 3D *(v3.0 — Three.js + Capacitor)*
 
-### Cyberpunk Synthwave Arcade Roguelite for **iOS**, **Android** & **Web PWA**
+### True 3D Third-Person Cyber-Mercenary Action Shooter for **iOS**, **Android** & **WebGL**
 
-[![Flutter CI/CD](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml/badge.svg)](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml)
-[![Play Online](https://img.shields.io/badge/🎮_Play_Now-Web_PWA-00F5FF?style=for-the-badge&logo=googlechrome&logoColor=060918)](https://lex-corp-crypto.github.io/neon-orbit/)
-[![Android APK](https://img.shields.io/badge/🤖_Download-Android_APK_v2.0-3DDC84?style=for-the-badge&logo=android&logoColor=060918)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
-[![iOS Build](https://img.shields.io/badge/🍎_Download-iOS_IPA_v2.0-FFFFFF?style=for-the-badge&logo=apple&logoColor=060918)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
+[![CI/CD Build](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml/badge.svg)](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml)
+[![Play 3D Live](https://img.shields.io/badge/🎮_JOUER_EN_3D-WebGL_Live-00F5FF?style=for-the-badge&labelColor=050712)](https://lex-corp-crypto.github.io/neon-orbit/)
+[![Android APK](https://img.shields.io/badge/🤖_Android-Télécharger_APK_3D-3DDC84?style=for-the-badge&labelColor=050712)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
+[![iOS IPA](https://img.shields.io/badge/🍎_iOS-Télécharger_IPA_3D-FFFFFF?style=for-the-badge&labelColor=050712)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
 
-**Pilot 8 distinct neon starfighters at 60 FPS with a full original Synthwave soundtrack, permanent Tech Lab upgrades, Hyper Fever x2 mode, Homing Missiles, Orbital Plasma Sawblades & 4 multi-phase Titan Bosses.**
+**Incarne un cyber-mercenaire humain 3D articulé (inspiré de Cable dans Deadpool 2 : œil bionique lumineux, bras mécanique en chrome, poncho tactique animé, fusil Chrono-Pulse & bouclier Kinésis qui renvoie les tirs) dans une arène cyberpunk 3D avec ombres dynamiques et bande-son Synthwave.**
 
 </div>
 
 ---
 
-## 🔥 What's New in v2.0 Hyperdrive Edition
+## 🔥 Fonctionnalités 3D
 
-| System | Upgrades |
+| Système | Détails |
 | :--- | :--- |
-| **🎵 Original Synthwave Soundtrack & SFX** | Full 124 BPM Cyberpunk Synthwave main BGM, 142 BPM **Boss Battle BGM** (auto-switches on Titan waves!), and **9 custom synthesized arcade SFX** (laser, hit, explosion, Hyper-Dash, EMP Nova bass drop, pickup, upgrade chime, boss alert, game over). |
-| **🎨 8 Unique Ship Skins + Passive Perks** | Custom-drawn hulls with live animated previews in the Hangar: *Cyber Cyan*, *Crimson Dawn* (+12% DMG), *Emerald Matrix* (-15% Dash CD), *Solar Sovereign* (+20% Q-Credits), *Void Phantom* (+1 Shield), *Cobalt Valkyrie* (+1 Max HP), *Koryu Blade* (+12% Fire Rate), and Legendary **Chromatic Apex** (live rainbow shifting hull!). |
-| **💎 Q-Credits Economy & Tech Lab** | Collect golden Q-Credits in combat and invest them permanently in 5 Lab upgrades (*Reinforced Hull*, *Plasma Core*, *EMP Capacitor*, *Hyper Thrusters*, *Quantum Collector*) or unlock skins! |
-| **🔥 Hyper Fever x2 & 10 Roguelite Cards** | Hit a **x6 combo** to ignite **HYPER FEVER MODE** (double score, boosted fire rate, pulsing neon screen glow). Now includes **Homing Missiles** and bullet-slicing **Orbital Plasma Sawblades**! |
-| **👾 7 Enemy Types + 4 Titan Bosses** | Adds the explosive **Pulse Bomber** kamikaze drone and the 4th Titan Boss: **NEBULA EMPEROR**! |
-| **🏆 12 Achievements with Q-Credit Rewards** | Unlock persistent medals in FR/EN with instant Q-Credit payouts. |
+| **🦾 Héros Humains 3D Articulés (5 Skins)** | **KRONOS-09** *(style Cable : cheveux gris balayés, œil bionique cyan à flare optique, bras mécanique chromé, poncho flottant)*, **RONIN-X** *(Cyber-Samouraï écarlate)*, **VALKYRIE-7** *(Exo-Commando or & blanc)*, **PHANTOM-ZERO** *(Assassin du Néant)* et **OMEGA-PRIME** *(légendaire chromatique avec halo chrono)*. **Rotation 360° en direct dans le Hangar 3D !** |
+| **🛡️ Pouvoirs Signatures (Style Cable)** | **Bouclier Kinésis 3D** *(absorbe et renvoie les tirs ennemis x2.2)*, **Chrono-Dash** *(hologrammes 3D)*, **Lame Bionique** *(fauchage corps-à-corps qui coupe les balles)* et **Chrono-EMP Nova**. |
+| **🌆 Arène Cyberpunk 3D + Couverture** | Toit futuriste entouré de 28 gratte-ciels néon, pluie cybernétique 3D, 8 piliers de couverture réels, caméra **3e Personne Épaule** ou **Tactique 3D** basculable en direct. |
+| **👾 Soldats Humains 3D & 3 Warlords Boss** | Cyber-Troopers, Cyber-Ninjas doubles katanas, Heavy Enforcers & 3 Boss géants articulés (**GENERAL VEX**, **CHRONO REAPER**, **APEX OVERLORD**). |
+| **🎵 Audio Synthwave + Labo Permanent** | Musique Synthwave 124 BPM + thème Boss 142 BPM + 9 SFX + 5 améliorations permanentes au Labo + 8 cartes roguelite entre vagues. |
 
 ---
 
-## 📲 Download & Install (Android, iOS & Web)
+## 📲 Jouer & Télécharger (iOS, Android, Web)
 
-### 🤖 Android (`.apk`)
-1. Open [**Releases → Latest (`v2.0.0`)**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) and download `neon-orbit-android.apk`.
-2. Tap the APK on your Android device to install and play!
+- **🌐 Web & iOS Safari PWA (instantané) :** https://lex-corp-crypto.github.io/neon-orbit/
+- **🤖 Android (`.apk`) :** Télécharge `chrono-merc-3d-android.apk` depuis [**Releases → Latest**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest).
+- **🍎 iOS (`.ipa` / Xcode) :** Télécharge `chrono-merc-3d-ios-unsigned.ipa` depuis [**Releases**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) ou ouvre `ios/App/App.xcworkspace` dans Xcode.
 
-### 🍎 iOS (`.ipa` or Safari PWA)
-- **Option 1 — 1-Click Safari PWA (No PC needed):** Open [lex-corp-crypto.github.io/neon-orbit](https://lex-corp-crypto.github.io/neon-orbit/) in Safari → **Share** → **Add to Home Screen**.
-- **Option 2 — Native `.ipa` Sideload:** Download `neon-orbit-ios-unsigned.ipa` from [**Releases (`v2.0.0`)**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) and install via AltStore / Sideloadly / Xcode.
-
-### 🌐 Play Instantly on Web
-**[https://lex-corp-crypto.github.io/neon-orbit/](https://lex-corp-crypto.github.io/neon-orbit/)** (mouse drag or `WASD`/Arrows, `Space` = Dash, `E`/`Shift` = EMP Nova).
-
----
-
-## 🛠️ Local Development & Testing
+## 🛠️ Développement Local
 
 ```bash
-git clone https://github.com/Lex-corp-crypto/neon-orbit.git
-cd neon-orbit
-flutter pub get
-flutter analyze
-flutter test
-flutter run
+npm install
+npm test
+npm run dev
+npm run build && npx cap sync
 ```
 
----
-
-## 👨‍💻 Author
-Built by **[Amadou H Traoré (@Lex-corp-crypto)](https://github.com/Lex-corp-crypto)** • Portfolio: **[lex-corp-crypto.github.io](https://lex-corp-crypto.github.io)**
+## 👨‍💻 Auteur
+Créé par **[Amadou H Traoré (@Lex-corp-crypto)](https://github.com/Lex-corp-crypto)** • Portfolio : **[lex-corp-crypto.github.io](https://lex-corp-crypto.github.io)**

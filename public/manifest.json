@@ -1,0 +1,10 @@
+{
+  "name": "Chrono Merc 3D — Cyber Action",
+  "short_name": "Chrono Merc 3D",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050712",
+  "theme_color": "#00F5FF",
+  "description": "True 3D Third-Person Cyber-Mercenary Action Shooter for iOS, Android & Web"
+}
