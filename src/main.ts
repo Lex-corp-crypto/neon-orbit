@@ -1,626 +1,922 @@
 import './ui/styles.css';
-import { AudioEngine } from './audio/AudioEngine';
+import { DynamicOstEngine } from './audio/DynamicOstEngine';
+import { ARENAS, ArenaId, getArenaDef } from './data/arenas';
 import {
-  GameMode,
-  LAB_UPGRADES,
-  OPERATIVE_SKINS,
-  OperativeId,
-  getSkinById,
-  labCost,
-} from './data/skins';
+  ACHIEVEMENTS,
+  FightMode,
+  GraphicsQuality,
+  PlayerSave,
+  RewardBreakdown,
+  applyMatchOutcome,
+  getRankInfo,
+  loadPlayerSave,
+  persistPlayerSave,
+  xpForNextLevel,
+} from './data/progression';
+import { OPERATIVE_SKINS, OperativeId, getSkinById } from './data/skins';
 import {
-  SaveProfile,
-  countUnlockedSkins,
-  isSkinUnlocked,
-  loadProfile,
-  saveProfile,
-} from './data/storage';
-import { CombatEngine3D, HudSnapshot, RogueliteUpgradeId } from './game/CombatEngine3D';
+  WEAPONS,
+  WEAPON_FINISHES,
+  WeaponFinishId,
+  WeaponId,
+  getWeapon,
+} from './data/weapons';
+import { ArenaFighterEngine, ArenaHudSnapshot } from './game/ArenaFighterEngine';
 
-const audio = new AudioEngine();
-let profile: SaveProfile = loadProfile();
-audio.configure(profile.musicEnabled, profile.sfxEnabled);
+const audio = new DynamicOstEngine();
+let save: PlayerSave = loadPlayerSave();
+audio.configure(save.musicEnabled, save.sfxEnabled);
 
-let selectedMode: GameMode = 'arcade';
-let activeDrawer: 'none' | 'hangar' | 'lab' = 'none';
-let previewSkinId: OperativeId = profile.selectedSkin;
-let lastHud: HudSnapshot = {
-  phase: 'showcase',
-  score: 0,
-  wave: 1,
-  kills: 0,
-  combo: 1,
-  maxCombo: 1,
-  fever: false,
-  hp: 120,
-  maxHp: 120,
-  dashReadyRatio: 1,
-  shieldReadyRatio: 1,
-  shieldActive: false,
-  bladeReadyRatio: 1,
-  empCharge: 0.35,
-  bossName: null,
-  bossHpRatio: 0,
-  bannerText: null,
-  creditsEarned: 0,
-  pendingUpgrades: [],
+let selectedMode: FightMode = 'duel';
+let activeDrawer: 'none' | 'weapons' | 'fighters' | 'arenas' | 'progress' | 'settings' = 'none';
+let lastRewards: RewardBreakdown | null = null;
+let hud: ArenaHudSnapshot = {
+  screen: 'showcase',
+  mode: 'duel',
+  arenaId: save.selectedArena,
+  roundNumber: 1,
+  tournamentStage: 1,
+  survivalWave: 1,
+  timerSec: 99,
+  p1: null,
+  opponent: null,
+  calloutText: null,
+  calloutColor: '#00F5FF',
+  trainingDummyAggro: false,
+  lastDamageDealt: 0,
+  winnerName: null,
+  p1WonMatch: false,
+  matchStats: { kos: 0, ringOuts: 0, clashes: 0, perfectParries: 0 },
 };
 
 const canvasWrap = document.getElementById('canvas-wrap')!;
 const uiRoot = document.getElementById('ui-root')!;
 
-const engine = new CombatEngine3D(
+const engine = new ArenaFighterEngine(
   canvasWrap,
-  profile,
+  save,
   audio,
   (snap) => {
-    const prevPhase = lastHud.phase;
-    lastHud = snap;
-    if (prevPhase !== snap.phase || snap.phase === 'playing') {
+    const prevScreen = hud.screen;
+    hud = snap;
+    if (prevScreen !== snap.screen || snap.screen === 'fighting' || snap.screen === 'intro' || snap.screen === 'round_over') {
       render();
     }
   },
-  (finalSnap) => {
-    profile = {
-      ...profile,
-      bestScore: Math.max(profile.bestScore, finalSnap.score),
-      bestWave: Math.max(profile.bestWave, finalSnap.wave),
-      totalKills: profile.totalKills + finalSnap.kills,
-      credits: profile.credits + finalSnap.creditsEarned,
-    };
-    saveProfile(profile);
+  (outcome) => {
+    const res = applyMatchOutcome(save, outcome);
+    save = res.nextSave;
+    lastRewards = res.rewards;
+    persistPlayerSave(save);
+    engine.syncSave(save);
     render();
   }
 );
 
-// 360° Interactive Turntable Drag on Menu / Hangar!
-let draggingCanvas = false;
-let lastDragX = 0;
+// Unlock audio on first pointer interaction (mobile/browser policy)
+let audioBooted = false;
+window.addEventListener(
+  'pointerdown',
+  () => {
+    if (!audioBooted) {
+      audioBooted = true;
+      if (engine.screen === 'showcase') audio.setState('menu');
+    }
+  },
+  { passive: true }
+);
+
+// 360° Turntable Drag on Showcase
+let draggingShowcase = false;
+let lastPointerX = 0;
 canvasWrap.addEventListener('pointerdown', (e) => {
-  if (engine.phase !== 'showcase') return;
-  draggingCanvas = true;
-  lastDragX = e.clientX;
+  if (engine.screen !== 'showcase') return;
+  draggingShowcase = true;
+  lastPointerX = e.clientX;
 });
 window.addEventListener('pointermove', (e) => {
-  if (!draggingCanvas) return;
-  engine.rotateShowcase(e.clientX - lastDragX);
-  lastDragX = e.clientX;
+  if (!draggingShowcase) return;
+  engine.rotateShowcase(e.clientX - lastPointerX);
+  lastPointerX = e.clientX;
 });
 window.addEventListener('pointerup', () => {
-  draggingCanvas = false;
+  draggingShowcase = false;
 });
 
-// Keyboard Controls (Desktop / Web)
-const keys = new Set<string>();
-function syncKeyboard() {
-  let mx = 0;
-  let mz = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
-  engine.moveInputX = mx;
-  engine.moveInputZ = mz;
+// Keyboard Controls (P1 + Local 2P P2!)
+const keysDown = new Set<string>();
+function syncKeyVectors() {
+  let x1 = 0, z1 = 0;
+  if (keysDown.has('KeyA')) x1 -= 1;
+  if (keysDown.has('KeyD')) x1 += 1;
+  if (keysDown.has('KeyW')) z1 -= 1;
+  if (keysDown.has('KeyS')) z1 += 1;
+  if (engine.mode !== 'local_2p') {
+    if (keysDown.has('ArrowLeft')) x1 -= 1;
+    if (keysDown.has('ArrowRight')) x1 += 1;
+    if (keysDown.has('ArrowUp')) z1 -= 1;
+    if (keysDown.has('ArrowDown')) z1 += 1;
+  }
+  engine.p1Input.moveX = Math.max(-1, Math.min(1, x1));
+  engine.p1Input.moveZ = Math.max(-1, Math.min(1, z1));
+  engine.p1Input.blocking = keysDown.has('KeyQ') || keysDown.has('KeyH');
+
+  if (engine.mode === 'local_2p') {
+    let x2 = 0, z2 = 0;
+    if (keysDown.has('ArrowLeft')) x2 -= 1;
+    if (keysDown.has('ArrowRight')) x2 += 1;
+    if (keysDown.has('ArrowUp')) z2 -= 1;
+    if (keysDown.has('ArrowDown')) z2 += 1;
+    engine.p2Input.moveX = x2;
+    engine.p2Input.moveZ = z2;
+    engine.p2Input.blocking = keysDown.has('KeyL');
+  }
 }
 
 window.addEventListener('keydown', (e) => {
-  keys.add(e.code);
-  syncKeyboard();
-  if (engine.phase === 'playing') {
-    if (e.code === 'Space') {
+  if (keysDown.has(e.code)) return;
+  keysDown.add(e.code);
+  syncKeyVectors();
+
+  if (engine.screen === 'fighting') {
+    if (e.code === 'KeyF' || e.code === 'KeyJ') {
+      if (e.code === 'KeyJ' && engine.mode === 'local_2p') engine.actionLight('p2');
+      else engine.actionLight('p1');
+    } else if (e.code === 'KeyG' || e.code === 'KeyK') {
+      if (e.code === 'KeyK' && engine.mode === 'local_2p') engine.actionHeavy('p2');
+      else engine.actionHeavy('p1');
+    } else if (e.code === 'KeyE') {
+      engine.actionSpecial('p1');
+    } else if (e.code === 'Space') {
       e.preventDefault();
-      engine.triggerDash();
-    } else if (e.code === 'KeyQ') {
-      engine.triggerKinesisShield();
-    } else if (e.code === 'KeyF') {
-      engine.triggerCyberBlade();
-    } else if (e.code === 'KeyE' || e.code === 'ShiftLeft') {
-      engine.triggerEmpUltimate();
-    } else if (e.code === 'KeyC') {
-      toggleCameraMode();
+      engine.actionJump('p1');
+    } else if (e.code === 'ShiftLeft') {
+      engine.actionDash('p1');
+    } else if (e.code === 'Enter' && engine.mode === 'local_2p') {
+      engine.actionSpecial('p2');
+    } else if (e.code === 'ShiftRight' && engine.mode === 'local_2p') {
+      engine.actionDash('p2');
+    } else if (e.code === 'KeyU' && engine.mode === 'local_2p') {
+      engine.actionJump('p2');
     } else if (e.code === 'Escape') {
       engine.togglePause();
     }
-  } else if (engine.phase === 'paused' && e.code === 'Escape') {
+  } else if (engine.screen === 'paused' && e.code === 'Escape') {
     engine.togglePause();
   }
 });
 
 window.addEventListener('keyup', (e) => {
-  keys.delete(e.code);
-  syncKeyboard();
+  keysDown.delete(e.code);
+  syncKeyVectors();
 });
 
-function toggleCameraMode() {
-  profile = {
-    ...profile,
-    cameraMode: profile.cameraMode === 'shoulder' ? 'tactical' : 'shoulder',
-  };
-  saveProfile(profile);
-  engine.updateProfile(profile);
-  render();
-}
+// Persistent Mobile Virtual Joystick
+let joyPid: number | null = null;
+let joyCx = 0;
+let joyCy = 0;
+let joyDx = 0;
+let joyDy = 0;
 
-function updateAndSave(next: SaveProfile) {
-  profile = next;
-  saveProfile(profile);
-  audio.configure(profile.musicEnabled, profile.sfxEnabled);
-  engine.updateProfile(profile);
-  render();
-}
+function bindJoystick(pad: HTMLElement | null, thumb: HTMLElement | null) {
+  if (!pad || !thumb) return;
+  thumb.style.transform = `translate(${joyDx}px, ${joyDy}px)`;
 
-function isFr() {
-  return profile.lang === 'fr';
-}
-
-// Virtual Joystick State (persistent across fast HUD re-renders)
-let joyActiveId: number | null = null;
-let joyCenterX = 0;
-let joyCenterY = 0;
-let joyKnobX = 0;
-let joyKnobY = 0;
-
-function bindJoystick(zone: HTMLElement | null, knob: HTMLElement | null) {
-  if (!zone || !knob) return;
-  knob.style.transform = `translate(${joyKnobX}px, ${joyKnobY}px)`;
-
-  zone.onpointerdown = (e) => {
+  pad.onpointerdown = (e) => {
     e.preventDefault();
-    joyActiveId = e.pointerId;
-    const rect = zone.getBoundingClientRect();
-    joyCenterX = rect.left + rect.width / 2;
-    joyCenterY = rect.top + rect.height / 2;
-    zone.setPointerCapture(e.pointerId);
-    handleJoyMove(e.clientX, e.clientY);
+    joyPid = e.pointerId;
+    const r = pad.getBoundingClientRect();
+    joyCx = r.left + r.width / 2;
+    joyCy = r.top + r.height / 2;
+    pad.setPointerCapture(e.pointerId);
+    moveJoy(e.clientX, e.clientY);
   };
-  zone.onpointermove = (e) => {
-    if (joyActiveId !== e.pointerId) return;
-    handleJoyMove(e.clientX, e.clientY);
+  pad.onpointermove = (e) => {
+    if (joyPid !== e.pointerId) return;
+    moveJoy(e.clientX, e.clientY);
   };
-  const resetJoy = (e: PointerEvent) => {
-    if (joyActiveId !== e.pointerId) return;
-    joyActiveId = null;
-    joyKnobX = 0;
-    joyKnobY = 0;
-    engine.moveInputX = 0;
-    engine.moveInputZ = 0;
-    const k = document.getElementById('joy-knob');
-    if (k) k.style.transform = 'translate(0px, 0px)';
+  const endJoy = (e: PointerEvent) => {
+    if (joyPid !== e.pointerId) return;
+    joyPid = null;
+    joyDx = 0;
+    joyDy = 0;
+    engine.p1Input.moveX = 0;
+    engine.p1Input.moveZ = 0;
+    const t = document.getElementById('joy-thumb');
+    if (t) t.style.transform = 'translate(0px, 0px)';
   };
-  zone.onpointerup = resetJoy;
-  zone.onpointercancel = resetJoy;
+  pad.onpointerup = endJoy;
+  pad.onpointercancel = endJoy;
 }
 
-function handleJoyMove(cx: number, cy: number) {
-  const maxR = 44;
-  const dx = cx - joyCenterX;
-  const dy = cy - joyCenterY;
-  const dist = Math.hypot(dx, dy);
-  const clamped = Math.min(maxR, dist);
-  const angle = Math.atan2(dy, dx);
-  joyKnobX = Math.cos(angle) * clamped;
-  joyKnobY = Math.sin(angle) * clamped;
-  engine.moveInputX = joyKnobX / maxR;
-  engine.moveInputZ = joyKnobY / maxR;
-  const k = document.getElementById('joy-knob');
-  if (k) k.style.transform = `translate(${joyKnobX}px, ${joyKnobY}px)`;
+function moveJoy(cx: number, cy: number) {
+  const maxR = 42;
+  const dx = cx - joyCx;
+  const dy = cy - joyCy;
+  const d = Math.hypot(dx, dy);
+  const clamped = Math.min(maxR, d);
+  const a = Math.atan2(dy, dx);
+  joyDx = Math.cos(a) * clamped;
+  joyDy = Math.sin(a) * clamped;
+  engine.p1Input.moveX = joyDx / maxR;
+  engine.p1Input.moveZ = joyDy / maxR;
+  const t = document.getElementById('joy-thumb');
+  if (t) t.style.transform = `translate(${joyDx}px, ${joyDy}px)`;
 }
 
-function renderShowcaseMenu(): string {
-  const skin = getSkinById(profile.selectedSkin);
-  const fr = isFr();
+function fr(): boolean {
+  return save.lang === 'fr';
+}
+
+function updateSave(next: PlayerSave) {
+  save = next;
+  persistPlayerSave(save);
+  audio.configure(save.musicEnabled, save.sfxEnabled);
+  engine.syncSave(save);
+  render();
+}
+
+function renderMenu(): string {
+  const isFr = fr();
+  const rank = getRankInfo(save.level, save.lang);
+  const skin = getSkinById(save.selectedSkin);
+  const weapon = getWeapon(save.selectedWeapon);
+  const arena = getArenaDef(save.selectedArena);
+  const claimableMissions = save.dailyMissions.filter((m) => !m.claimed && m.progress >= m.target).length;
+
+  const modes: Array<[FightMode, string]> = [
+    ['duel', isFr ? '⚔️ Duel 1v1' : '⚔️ Quick Duel'],
+    ['tournament', isFr ? '👑 Tournoi' : '👑 Tournament'],
+    ['survival', isFr ? '🔥 Survie' : '🔥 Survival'],
+    ['chaos', isFr ? '🌪️ Chaos' : '🌪️ Chaos'],
+    ['boss', isFr ? '☠️ Boss' : '☠️ Boss'],
+    ['local_2p', isFr ? '👥 Local 2J' : '👥 Local 2P'],
+    ['training', isFr ? '🎯 Training' : '🎯 Training'],
+  ];
+
   return `
     <div class="menu-shell">
       <div class="top-bar interactive">
-        <div class="pill-row">
-          <span class="pill">CHRONO MERC 3D • v3.0</span>
-          <span class="pill gold">💎 ${profile.credits}</span>
-          <span class="pill">🏆 ${profile.bestScore}</span>
+        <div class="pill-group">
+          <span class="pill cyan">${rank.icon} LV.${save.level} ${rank.name}</span>
+          <span class="pill gold">💎 ${save.credits}</span>
+          ${save.stats.winStreak >= 2 ? `<span class="pill" style="color:#ff7a00;border-color:#ff7a00">🔥 Série ${save.stats.winStreak}</span>` : ''}
         </div>
-        <div class="pill-row">
-          <button class="icon-btn" id="btn-music">${profile.musicEnabled ? '🎵' : '🔇'}</button>
-          <button class="icon-btn" id="btn-cam">${profile.cameraMode === 'shoulder' ? '🎥 3e Pers' : '🎥 Tactique'}</button>
-          <button class="icon-btn" id="btn-lang">${fr ? 'EN' : 'FR'}</button>
+        <div class="pill-group">
+          <button class="icon-btn" id="btn-progress">🏆 ${isFr ? 'Missions' : 'Progress'}${claimableMissions > 0 ? ` (${claimableMissions}!)` : ''}</button>
+          <button class="icon-btn" id="btn-settings">⚙️</button>
         </div>
       </div>
 
-      <div class="menu-main">
-        <div class="hero-panel interactive">
+      <div class="menu-body">
+        <div class="left-dock interactive">
           <div>
-            <div class="game-sub">${fr ? 'ACTION 3D CYBERPUNK • iOS & ANDROID' : '3D CYBERPUNK ACTION • iOS & ANDROID'}</div>
-            <h1 class="game-title">CHRONO MERC 3D</h1>
+            <div class="brand-eyebrow">${isFr ? 'ARENA FIGHTING 3D • PHYSIQUE & ARMES' : '3D ARENA FIGHTER • PHYSICS & WEAPONS'}</div>
+            <h1 class="brand-title">NEON ORBIT</h1>
           </div>
 
-          <div class="operative-badge">
-            <h3>${skin.codeName} — ${fr ? skin.titleFr : skin.titleEn}</h3>
-            <p>${fr ? skin.descFr : skin.descEn}</p>
-            <div class="operative-perk">⚡ ${fr ? skin.perkFr : skin.perkEn}</div>
-          </div>
-
-          <div class="mode-row">
-            <button class="mode-btn ${selectedMode === 'arcade' ? 'active' : ''}" data-mode="arcade">
-              ${fr ? '⚔️ Arcade 3D' : '⚔️ 3D Arcade'}
+          <div class="loadout-summary">
+            <button class="loadout-chip" id="chip-fighter">
+              <small>${isFr ? 'Combattant' : 'Fighter'}</small>
+              <strong>🦾 ${skin.codeName}</strong>
             </button>
-            <button class="mode-btn ${selectedMode === 'boss_rush' ? 'active' : ''}" data-mode="boss_rush">
-              🔥 Boss Rush
+            <button class="loadout-chip" id="chip-weapon">
+              <small>${isFr ? 'Arme' : 'Weapon'}</small>
+              <strong>${weapon.icon} ${isFr ? weapon.nameFr : weapon.nameEn}</strong>
             </button>
-            <button class="mode-btn ${selectedMode === 'daily' ? 'active' : ''}" data-mode="daily">
-              ${fr ? '📅 Défi Jour' : '📅 Daily Op'}
+            <button class="loadout-chip" id="chip-arena">
+              <small>${isFr ? 'Arène' : 'Arena'}</small>
+              <strong>${arena.icon} ${arena.nameFr}</strong>
             </button>
           </div>
 
-          <button class="cta-play" id="btn-play">
-            ${fr ? 'DÉPLOYER EN 3D →' : 'DEPLOY IN 3D →'}
+          <div class="modes-grid">
+            ${modes
+              .map(
+                ([m, label]) => `
+              <button class="mode-pill ${selectedMode === m ? 'active' : ''}" data-mode="${m}">${label}</button>`
+              )
+              .join('')}
+          </div>
+
+          <button class="play-cta" id="btn-start">
+            ${isFr ? 'LANCER LE COMBAT 3D →' : 'ENTER 3D ARENA →'}
           </button>
 
-          <div class="sub-actions">
-            <button class="sub-btn" id="btn-hangar">
-              🦾 ${fr ? 'Opérateurs 3D' : '3D Operatives'} (${countUnlockedSkins(profile)}/${OPERATIVE_SKINS.length})
-            </button>
-            <button class="sub-btn" id="btn-lab">
-              🔬 ${fr ? 'Labo Cyber' : 'Cyber Lab'}
-            </button>
-          </div>
-          <div class="controls-legend">
-            ${
-              fr
-                ? 'Mobile : Joystick + Pouvoirs • Clavier : WASD, Espace (Dash), Q (Bouclier), F (Lame), E (EMP)'
-                : 'Mobile: Joystick + Abilities • PC: WASD, Space (Dash), Q (Shield), F (Blade), E (EMP)'
-            }
+          <div class="nav-tabs">
+            <button class="tab-btn" id="tab-weapons">⚔️ ${isFr ? 'Armes' : 'Weapons'} (${save.unlockedWeapons.length}/${WEAPONS.length})</button>
+            <button class="tab-btn" id="tab-fighters">🦾 Skins (${save.unlockedSkins.length}/${OPERATIVE_SKINS.length})</button>
+            <button class="tab-btn" id="tab-arenas">🌌 ${isFr ? 'Arènes' : 'Arenas'} (${save.unlockedArenas.length}/${ARENAS.length})</button>
+            <button class="tab-btn" id="tab-progress">📊 ${isFr ? 'Rangs' : 'Ranks'}</button>
           </div>
         </div>
 
-        <div class="rotate-hint">
-          🔄 ${fr ? 'Glisse sur le perso 3D pour le faire tourner à 360°' : 'Drag 3D character to spin 360°'}
+        <div class="right-hint">
+          <div>🔄 ${isFr ? 'Glisse sur le combattant 3D pour le faire pivoter à 360°' : 'Drag 3D fighter to rotate 360°'}</div>
+          <div style="margin-top:4px;color:#00f5ff">${isFr ? arena.hazardFr : arena.hazardEn}</div>
         </div>
       </div>
     </div>
-    ${activeDrawer === 'hangar' ? renderHangarDrawer() : ''}
-    ${activeDrawer === 'lab' ? renderLabDrawer() : ''}
+    ${renderDrawer()}
   `;
 }
 
-function renderHangarDrawer(): string {
-  const fr = isFr();
+function renderDrawer(): string {
+  if (activeDrawer === 'none') return '';
+  const isFr = fr();
+
+  if (activeDrawer === 'weapons') {
+    return `
+      <div class="drawer interactive">
+        <div class="drawer-top">
+          <h2>⚔️ ${isFr ? 'ARSENAL (8 ARMES)' : 'ARSENAL (8 WEAPONS)'}</h2>
+          <button class="icon-btn" id="btn-close-drawer">✕</button>
+        </div>
+        <div class="pill gold" style="align-self:flex-start">💎 ${save.credits} Q-Credits</div>
+
+        <div class="item-desc" style="font-weight:800;color:#cbd5e1">${isFr ? 'FINITION D’ARME :' : 'WEAPON SKIN:'}</div>
+        <div class="finish-row">
+          ${WEAPON_FINISHES.map((fin) => {
+            const owned = save.unlockedFinishes.includes(fin.id);
+            const active = save.selectedWeaponFinish === fin.id;
+            return `<button class="mini-btn ${active ? 'green' : owned ? '' : 'gold'}" data-finish="${fin.id}">
+              ${isFr ? fin.nameFr : fin.nameEn}${owned ? (active ? ' ✓' : '') : ` 💎${fin.cost}`}
+            </button>`;
+          }).join('')}
+        </div>
+
+        ${WEAPONS.map((w) => {
+          const owned = save.unlockedWeapons.includes(w.id);
+          const equipped = save.selectedWeapon === w.id;
+          const canBuy = save.credits >= w.unlockCost;
+          return `
+            <div class="item-card ${equipped ? 'selected' : ''}" data-select-weapon="${w.id}">
+              <div class="row-between">
+                <span class="item-title" style="color:#${w.defaultColor.toString(16).padStart(6, '0')}">${w.icon} ${isFr ? w.nameFr : w.nameEn}</span>
+                ${
+                  owned
+                    ? `<button class="mini-btn" data-equip-weapon="${w.id}" ${equipped ? 'disabled' : ''}>${equipped ? (isFr ? 'ÉQUIPÉE' : 'EQUIPPED') : isFr ? 'ÉQUIPER' : 'EQUIP'}</button>`
+                    : `<button class="mini-btn gold" data-buy-weapon="${w.id}" ${canBuy ? '' : 'disabled'}>💎 ${w.unlockCost}</button>`
+                }
+              </div>
+              <div class="item-desc">${isFr ? w.descFr : w.descEn}</div>
+              <div class="stat-bars">
+                <span>💥 DMG ${w.damageLight}/${w.damageHeavy}</span>
+                <span>📏 ${w.reach.toFixed(1)}m</span>
+                <span>⚡ ${isFr ? w.specialNameFr : w.specialNameEn}</span>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  if (activeDrawer === 'fighters') {
+    return `
+      <div class="drawer interactive">
+        <div class="drawer-top">
+          <h2>🦾 ${isFr ? 'COMBATTANTS 3D' : '3D FIGHTERS'}</h2>
+          <button class="icon-btn" id="btn-close-drawer">✕</button>
+        </div>
+        <div class="pill gold" style="align-self:flex-start">💎 ${save.credits} Q-Credits</div>
+        ${OPERATIVE_SKINS.map((s) => {
+          const owned = save.unlockedSkins.includes(s.id);
+          const equipped = save.selectedSkin === s.id;
+          const canBuy = save.credits >= s.creditCost;
+          return `
+            <div class="item-card ${equipped ? 'selected' : ''}">
+              <div class="row-between">
+                <span class="item-title" style="color:#${s.glowColor.toString(16).padStart(6, '0')}">${s.codeName}</span>
+                ${
+                  owned
+                    ? `<button class="mini-btn" data-equip-skin="${s.id}" ${equipped ? 'disabled' : ''}>${equipped ? (isFr ? 'ÉQUIPÉ' : 'EQUIPPED') : isFr ? 'ÉQUIPER' : 'EQUIP'}</button>`
+                    : `<button class="mini-btn gold" data-buy-skin="${s.id}" ${canBuy ? '' : 'disabled'}>💎 ${s.creditCost}</button>`
+                }
+              </div>
+              <div class="item-desc">${isFr ? s.descFr : s.descEn}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  if (activeDrawer === 'arenas') {
+    return `
+      <div class="drawer interactive">
+        <div class="drawer-top">
+          <h2>🌌 ${isFr ? '5 ARÈNES 3D' : '5 3D ARENAS'}</h2>
+          <button class="icon-btn" id="btn-close-drawer">✕</button>
+        </div>
+        <div class="pill gold" style="align-self:flex-start">💎 ${save.credits} Q-Credits</div>
+        ${ARENAS.map((a) => {
+          const owned = save.unlockedArenas.includes(a.id);
+          const equipped = save.selectedArena === a.id;
+          const canBuy = save.credits >= a.unlockCost;
+          return `
+            <div class="item-card ${equipped ? 'selected' : ''}">
+              <div class="row-between">
+                <span class="item-title" style="color:${a.accentHex}">${a.icon} ${a.nameFr}</span>
+                ${
+                  owned
+                    ? `<button class="mini-btn" data-equip-arena="${a.id}" ${equipped ? 'disabled' : ''}>${equipped ? (isFr ? 'ACTIVE' : 'ACTIVE') : isFr ? 'CHOISIR' : 'SELECT'}</button>`
+                    : `<button class="mini-btn gold" data-buy-arena="${a.id}" ${canBuy ? '' : 'disabled'}>💎 ${a.unlockCost}</button>`
+                }
+              </div>
+              <div class="item-desc">${isFr ? a.taglineFr : a.taglineEn}</div>
+              <div class="stat-bars" style="color:${a.accentHex}">${isFr ? a.hazardFr : a.hazardEn}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  if (activeDrawer === 'progress') {
+    const rank = getRankInfo(save.level, save.lang);
+    const nextXp = xpForNextLevel(save.level);
+    return `
+      <div class="drawer interactive">
+        <div class="drawer-top">
+          <h2>🏆 ${isFr ? 'PROGRESSION & MISSIONS' : 'PROGRESSION & MISSIONS'}</h2>
+          <button class="icon-btn" id="btn-close-drawer">✕</button>
+        </div>
+
+        <div class="item-card">
+          <div class="row-between">
+            <span class="item-title" style="color:${rank.color}">${rank.icon} ${rank.name} — LV.${save.level}</span>
+            <span class="item-desc">${save.xp} / ${nextXp} XP</span>
+          </div>
+          <div class="hp-track"><div class="hp-fill p1" style="width:${Math.min(100, (save.xp / nextXp) * 100)}%"></div></div>
+          <div class="stat-bars" style="margin-top:6px;flex-wrap:wrap">
+            <span>🏆 ${save.stats.wins}V/${save.stats.matchesPlayed}M</span>
+            <span>💥 ${save.stats.kos} K.O.</span>
+            <span>🌌 ${save.stats.ringOuts} Ring-Outs</span>
+            <span>⚔️ ${save.stats.clashes} Clashes</span>
+            <span>🛡️ ${save.stats.perfectParries} Parades</span>
+          </div>
+        </div>
+
+        <div class="item-desc" style="font-weight:800;color:#00f5ff">${isFr ? 'MISSIONS DU JOUR' : 'DAILY MISSIONS'}</div>
+        ${save.dailyMissions
+          .map((m) => {
+            const done = m.progress >= m.target;
+            return `
+            <div class="item-card">
+              <div class="row-between">
+                <span class="item-title" style="font-size:0.78rem">${isFr ? m.titleFr : m.titleEn}</span>
+                ${
+                  m.claimed
+                    ? `<span class="item-desc" style="color:#00ff88">✓</span>`
+                    : `<button class="mini-btn green" data-claim-mission="${m.id}" ${done ? '' : 'disabled'}>💎+${m.rewardCredits}</button>`
+                }
+              </div>
+              <div class="item-desc">${m.progress}/${m.target} • +${m.rewardXp} XP</div>
+            </div>`;
+          })
+          .join('')}
+
+        <div class="item-desc" style="font-weight:800;color:#ffd60a">${isFr ? 'SUCCÈS' : 'ACHIEVEMENTS'} (${save.unlockedAchievements.length}/${ACHIEVEMENTS.length})</div>
+        ${ACHIEVEMENTS.map((a) => {
+          const ok = save.unlockedAchievements.includes(a.id);
+          return `
+            <div class="item-card ${ok ? 'selected' : ''}">
+              <div class="row-between">
+                <span class="item-title" style="font-size:0.78rem">${ok ? a.icon : '🔒'} ${isFr ? a.titleFr : a.titleEn}</span>
+                <span class="item-desc" style="color:#ffd60a">+${a.rewardCredits}💎</span>
+              </div>
+              <div class="item-desc">${isFr ? a.descFr : a.descEn}</div>
+            </div>`;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  // Settings drawer
   return `
-    <div class="drawer-right interactive">
-      <div class="drawer-header">
-        <h2>🦾 ${fr ? 'OPÉRATEURS 3D' : '3D OPERATIVES'}</h2>
+    <div class="drawer interactive">
+      <div class="drawer-top">
+        <h2>⚙️ ${isFr ? 'OPTIONS & PERFORMANCE' : 'SETTINGS & PERFORMANCE'}</h2>
         <button class="icon-btn" id="btn-close-drawer">✕</button>
       </div>
-      <div class="pill gold" style="align-self:flex-start">💎 ${profile.credits} Q-Credits</div>
-      ${OPERATIVE_SKINS.map((s) => {
-        const unlocked = isSkinUnlocked(profile, s);
-        const equipped = profile.selectedSkin === s.id;
-        const canBuy = profile.credits >= s.creditCost;
-        return `
-          <div class="card-item ${previewSkinId === s.id ? 'selected' : ''}" data-preview-skin="${s.id}">
-            <div class="card-row">
-              <span class="card-title" style="color:#${s.glowColor.toString(16).padStart(6, '0')}">${s.codeName}</span>
+      <div class="item-card">
+        <div class="row-between">
+          <span class="item-title">🎵 ${isFr ? 'Musique OST Dynamique' : 'Dynamic OST Music'}</span>
+          <button class="mini-btn" id="opt-music">${save.musicEnabled ? 'ON' : 'OFF'}</button>
+        </div>
+      </div>
+      <div class="item-card">
+        <div class="row-between">
+          <span class="item-title">🔊 ${isFr ? 'Effets Sonores (SFX)' : 'Combat SFX'}</span>
+          <button class="mini-btn" id="opt-sfx">${save.sfxEnabled ? 'ON' : 'OFF'}</button>
+        </div>
+      </div>
+      <div class="item-card">
+        <div class="row-between">
+          <span class="item-title">🌍 ${isFr ? 'Langue' : 'Language'}</span>
+          <button class="mini-btn" id="opt-lang">${isFr ? 'Français' : 'English'}</button>
+        </div>
+      </div>
+      <div class="item-card">
+        <span class="item-title">📱 ${isFr ? 'Qualité Graphique 3D' : '3D Graphics Quality'}</span>
+        <div class="finish-row" style="margin-top:6px">
+          ${(['low', 'medium', 'high'] as GraphicsQuality[])
+            .map(
+              (q) =>
+                `<button class="mini-btn ${save.quality === q ? 'green' : ''}" data-quality="${q}">${q.toUpperCase()}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="item-desc">${isFr ? 'Adapte ombres, résolution et particules pour 60 FPS fluides sur mobile.' : 'Tunes shadows, DPR & particles for locked 60 FPS on mobile.'}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderFightHud(): string {
+  const isFr = fr();
+  const p1 = hud.p1;
+  const opp = hud.opponent;
+  const p1Pct = p1 ? Math.max(0, Math.min(100, (p1.hp / Math.max(1, p1.maxHp)) * 100)) : 0;
+  const oppPct = opp ? Math.max(0, Math.min(100, (opp.hp / Math.max(1, opp.maxHp)) * 100)) : 0;
+
+  return `
+    <div class="fight-hud">
+      <div>
+        <div class="vs-topbar">
+          <div class="fighter-bar p1">
+            <div class="bar-meta">
+              <span>${p1?.weaponIcon ?? ''} ${p1?.name ?? 'P1'}</span>
+              <span>${p1?.hp ?? 0}/${p1?.maxHp ?? 120}</span>
+            </div>
+            <div class="hp-track"><div class="hp-fill p1" style="width:${p1Pct}%"></div></div>
+            <div class="round-pips">
+              ${hud.mode === 'duel' || hud.mode === 'local_2p' ? `<span class="pip ${(p1?.roundsWon ?? 0) >= 1 ? 'won' : ''}"></span><span class="pip ${(p1?.roundsWon ?? 0) >= 2 ? 'won' : ''}"></span>` : ''}
+              ${(p1?.combo ?? 0) >= 2 ? `<span class="pill gold" style="padding:1px 7px;font-size:0.65rem">⚡ ${p1?.combo} HITS</span>` : ''}
+            </div>
+          </div>
+
+          <div class="center-clock interactive">
+            <div class="clock-num">${hud.mode === 'training' ? '∞' : hud.timerSec}</div>
+            <div class="clock-sub">
               ${
-                unlocked
-                  ? `<button class="mini-cta" data-equip-skin="${s.id}" ${equipped ? 'disabled' : ''}>
-                      ${equipped ? (fr ? 'ÉQUIPÉ' : 'EQUIPPED') : fr ? 'ÉQUIPER' : 'EQUIP'}
-                    </button>`
-                  : `<button class="mini-cta gold" data-buy-skin="${s.id}" ${canBuy ? '' : 'disabled'}>
-                      💎 ${s.creditCost}
-                    </button>`
+                hud.mode === 'tournament'
+                  ? `STAGE ${hud.tournamentStage}/4`
+                  : hud.mode === 'survival'
+                    ? `WAVE ${hud.survivalWave}`
+                    : `R${hud.roundNumber}`
               }
             </div>
-            <div class="card-desc">${fr ? s.descFr : s.descEn}</div>
-            <div class="operative-perk">⚡ ${fr ? s.perkFr : s.perkEn}</div>
-            ${
-              !unlocked
-                ? `<div class="card-desc">${fr ? `Ou atteint le score ${s.unlockScore}` : `Or reach score ${s.unlockScore}`}</div>`
-                : ''
-            }
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-function renderLabDrawer(): string {
-  const fr = isFr();
-  return `
-    <div class="drawer-right interactive">
-      <div class="drawer-header">
-        <h2>🔬 ${fr ? 'LABO CYBERNÉTIQUE' : 'CYBER LAB'}</h2>
-        <button class="icon-btn" id="btn-close-drawer">✕</button>
-      </div>
-      <div class="pill gold" style="align-self:flex-start">💎 ${profile.credits} Q-Credits</div>
-      ${LAB_UPGRADES.map((u) => {
-        const lvl = profile.labLevels[u.id] ?? 0;
-        const maxed = lvl >= u.maxLevel;
-        const cost = labCost(u, lvl);
-        const canBuy = !maxed && profile.credits >= cost;
-        return `
-          <div class="card-item">
-            <div class="card-row">
-              <span class="card-title">${u.icon} ${fr ? u.titleFr : u.titleEn} (LV ${lvl}/${u.maxLevel})</span>
-              <button class="mini-cta gold" data-buy-lab="${u.id}" ${canBuy ? '' : 'disabled'}>
-                ${maxed ? 'MAX' : `💎 ${cost}`}
-              </button>
-            </div>
-            <div class="card-desc">${fr ? u.descFr : u.descEn}</div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-function renderCombatHud(): string {
-  const h = lastHud;
-  const fr = isFr();
-  const hpPct = Math.max(0, Math.min(100, (h.hp / Math.max(1, h.maxHp)) * 100));
-
-  return `
-    <div class="hud-layer">
-      <div>
-        <div class="hud-top">
-          <div class="hud-score-box">
-            <div class="hud-score">${h.score}</div>
-            <div class="hud-meta">
-              <span class="tag-chip">${fr ? 'VAGUE' : 'WAVE'} ${h.wave}</span>
-              ${h.combo > 1 ? `<span class="tag-chip">x${h.combo}</span>` : ''}
-              ${h.fever ? `<span class="tag-chip fever">🔥 FEVER x2</span>` : ''}
-            </div>
+            <button class="icon-btn" id="btn-pause" style="margin-top:4px;padding:3px 12px;font-size:0.82rem;letter-spacing:1px">II</button>
           </div>
 
-          <div style="display:flex;align-items:flex-start;gap:8px" class="interactive">
-            <div class="hud-hp-wrap">
-              <div class="hp-header">
-                <span>${getSkinById(profile.selectedSkin).codeName}</span>
-                <span>${h.hp} / ${h.maxHp} PV</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill hp" style="width:${hpPct}%"></div>
-              </div>
+          <div class="fighter-bar p2">
+            <div class="bar-meta">
+              <span>${opp?.hp ?? 0}/${opp?.maxHp ?? 120}</span>
+              <span>${opp?.name ?? 'CPU'} ${opp?.weaponIcon ?? ''}</span>
             </div>
-            <button class="icon-btn" id="btn-hud-cam" title="Camera">🎥</button>
-            <button class="icon-btn" id="btn-pause">⏸</button>
+            <div class="hp-track"><div class="hp-fill p2" style="width:${oppPct}%"></div></div>
+            <div class="round-pips" style="justify-content:flex-end">
+              ${hud.mode === 'duel' || hud.mode === 'local_2p' ? `<span class="pip ${(opp?.roundsWon ?? 0) >= 1 ? 'won' : ''}"></span><span class="pip ${(opp?.roundsWon ?? 0) >= 2 ? 'won' : ''}"></span>` : ''}
+            </div>
           </div>
         </div>
 
         ${
-          h.bossName
+          hud.mode === 'training'
             ? `
-          <div class="boss-bar">
-            <div class="hp-header">
-              <span style="color:#ff2a54;font-family:Orbitron,sans-serif">☠️ ${h.bossName}</span>
-              <span>${Math.round(h.bossHpRatio * 100)}%</span>
-            </div>
-            <div class="bar-track">
-              <div class="bar-fill boss" style="width:${Math.round(h.bossHpRatio * 100)}%"></div>
-            </div>
+          <div class="training-strip interactive">
+            <span class="pill cyan" style="padding:3px 8px">DMG: ${hud.lastDamageDealt}</span>
+            <button class="mini-btn" id="btn-toggle-aggro">IA: ${hud.trainingDummyAggro ? (isFr ? 'Riposte' : 'Fight') : (isFr ? 'Passif' : 'Passive')}</button>
+            ${WEAPONS.map(
+              (w) => `<button class="icon-btn" data-train-wep="${w.id}" style="padding:4px 7px">${w.icon}</button>`
+            ).join('')}
           </div>`
             : ''
         }
       </div>
 
-      ${h.bannerText ? `<div class="banner-toast">${h.bannerText}</div>` : ''}
+      ${hud.calloutText ? `<div class="callout-banner" style="border-color:${hud.calloutColor};color:${hud.calloutColor}">${hud.calloutText}</div>` : ''}
 
-      <div class="hud-controls">
-        <div class="joystick-zone interactive" id="joy-zone">
-          <div class="joystick-knob" id="joy-knob"></div>
-        </div>
-
-        <div class="ability-cluster interactive">
-          <button class="ability-btn ${h.shieldReadyRatio >= 1 ? 'ready' : ''}" id="btn-shield">
-            <span class="ab-icon">🛡️</span>
-            <span>${h.shieldActive ? 'ON' : h.shieldReadyRatio >= 1 ? 'SHIELD' : `${Math.round(h.shieldReadyRatio * 100)}%`}</span>
-          </button>
-          <button class="ability-btn gold ${h.empCharge >= 1 ? 'ready' : ''}" id="btn-emp">
-            <span class="ab-icon">💥</span>
-            <span>${h.empCharge >= 1 ? 'NOVA' : `${Math.round(h.empCharge * 100)}%`}</span>
-          </button>
-          <button class="ability-btn pink ${h.bladeReadyRatio >= 1 ? 'ready' : ''}" id="btn-blade">
-            <span class="ab-icon">⚔️</span>
-            <span>${h.bladeReadyRatio >= 1 ? 'BLADE' : `${Math.round(h.bladeReadyRatio * 100)}%`}</span>
-          </button>
-          <button class="ability-btn pink ${h.dashReadyRatio >= 1 ? 'ready' : ''}" id="btn-dash">
-            <span class="ab-icon">💨</span>
-            <span>${h.dashReadyRatio >= 1 ? 'DASH' : `${Math.round(h.dashReadyRatio * 100)}%`}</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    ${h.phase === 'upgrade' ? renderUpgradeModal() : ''}
-    ${h.phase === 'paused' ? renderPauseModal() : ''}
-    ${h.phase === 'gameover' ? renderGameOverModal() : ''}
-  `;
-}
-
-function renderUpgradeModal(): string {
-  const fr = isFr();
-  return `
-    <div class="center-modal interactive">
-      <div class="modal-box">
-        <div class="game-sub">${fr ? `VAGUE ${lastHud.wave} NETTOYÉE !` : `WAVE ${lastHud.wave} CLEARED!`}</div>
-        <h2>${fr ? 'AMÉLIORATION TACTIQUE' : 'TACTICAL UPGRADE'}</h2>
-        ${lastHud.pendingUpgrades
-          .map(
-            (u) => `
-          <div class="card-item" data-upgrade="${u.id}" style="text-align:left;border-color:${u.color}">
-            <div class="card-title" style="color:${u.color}">${u.icon} ${fr ? u.titleFr : u.titleEn}</div>
-            <div class="card-desc">${fr ? u.descFr : u.descEn}</div>
+      <div>
+        <div class="controls-bar">
+          <div class="joystick-pad interactive" id="joy-pad">
+            <div class="joystick-thumb" id="joy-thumb"></div>
           </div>
-        `
-          )
-          .join('')}
+
+          <div class="action-pad interactive">
+            <button class="act-btn block ${p1?.isBlocking ? 'active' : ''}" id="act-block">
+              <span class="act-ico">🛡️</span><span>BLK</span>
+            </button>
+            <button class="act-btn" id="act-jump">
+              <span class="act-ico">⬆️</span><span>JMP</span>
+            </button>
+            <button class="act-btn special ${(p1?.specialReadyRatio ?? 0) >= 1 ? 'ready' : ''}" id="act-special">
+              <span class="act-ico">⚡</span><span>${(p1?.specialReadyRatio ?? 0) >= 1 ? 'SPC' : `${Math.round((p1?.specialReadyRatio ?? 0) * 100)}%`}</span>
+            </button>
+            <button class="act-btn dash ${(p1?.dashReadyRatio ?? 0) >= 1 ? 'ready' : ''}" id="act-dash">
+              <span class="act-ico">💨</span><span>DSH</span>
+            </button>
+            <button class="act-btn primary" id="act-light">
+              <span class="act-ico">⚔️</span><span>ATK</span>
+            </button>
+            <button class="act-btn heavy" id="act-heavy">
+              <span class="act-ico">💥</span><span>${(p1?.heavyReadyRatio ?? 0) >= 1 ? 'HVY' : `${Math.round((p1?.heavyReadyRatio ?? 0) * 100)}%`}</span>
+            </button>
+          </div>
+        </div>
+        <div class="kb-legend" style="margin-top:6px">
+          ${
+            hud.mode === 'local_2p'
+              ? 'P1: WASD + F(Atk) G(Hvy) Q(Blk) E(Spc) Space(Jmp) ShiftL(Dash)  |  P2: Arrows + J(Atk) K(Hvy) L(Blk) Enter(Spc) U(Jmp) ShiftR(Dash)'
+              : isFr
+                ? 'Clavier : WASD/Flèches • F(Léger) • G(Lourd) • Q(Parade) • Espace(Saut) • Shift(Dash) • E(Spécial)'
+                : 'Keyboard: WASD/Arrows • F(Light) • G(Heavy) • Q(Block) • Space(Jump) • Shift(Dash) • E(Special)'
+          }
+        </div>
       </div>
     </div>
+
+    ${hud.screen === 'paused' ? renderPauseModal() : ''}
+    ${hud.screen === 'match_over' ? renderResultsModal() : ''}
   `;
 }
 
 function renderPauseModal(): string {
-  const fr = isFr();
+  const isFr = fr();
   return `
-    <div class="center-modal interactive">
-      <div class="modal-box">
-        <h2>${fr ? 'MISSION EN PAUSE' : 'MISSION PAUSED'}</h2>
-        <button class="cta-play" id="btn-resume">${fr ? 'REPRENDRE' : 'RESUME'}</button>
-        <button class="sub-btn" id="btn-restart">${fr ? 'RECOMMENCER' : 'RESTART'}</button>
-        <button class="sub-btn" id="btn-quit">${fr ? 'RETOUR AU HANGAR 3D' : 'BACK TO 3D HANGAR'}</button>
+    <div class="modal-backdrop interactive">
+      <div class="modal-card">
+        <h2 style="color:var(--cyan)">${isFr ? 'COMBAT EN PAUSE' : 'MATCH PAUSED'}</h2>
+        <button class="play-cta" id="btn-resume">${isFr ? 'REPRENDRE' : 'RESUME'}</button>
+        <button class="tab-btn" id="btn-rematch">${isFr ? 'RECOMMENCER' : 'REMATCH'}</button>
+        <button class="tab-btn" id="btn-menu">${isFr ? 'MENU PRINCIPAL' : 'MAIN MENU'}</button>
       </div>
     </div>
   `;
 }
 
-function renderGameOverModal(): string {
-  const fr = isFr();
+function renderResultsModal(): string {
+  const isFr = fr();
+  const won = hud.p1WonMatch;
+  const r = lastRewards;
   return `
-    <div class="center-modal interactive">
-      <div class="modal-box" style="border-color:#ff2a54">
-        <h2 style="color:#ff2a54">${fr ? 'OPÉRATEUR À TERRE' : 'OPERATIVE DOWN'}</h2>
-        <div class="hud-score" style="font-size:2.3rem">${lastHud.score}</div>
-        <div class="stat-line"><span>${fr ? 'Vague atteinte' : 'Wave reached'}</span><strong>${lastHud.wave}</strong></div>
-        <div class="stat-line"><span>${fr ? 'Ennemis éliminés' : 'Enemies eliminated'}</span><strong>${lastHud.kills}</strong></div>
-        <div class="stat-line"><span>${fr ? 'Combo max' : 'Peak combo'}</span><strong>x${lastHud.maxCombo}</strong></div>
-        <div class="stat-line"><span>${fr ? 'Q-Crédits gagnés' : 'Q-Credits earned'}</span><strong style="color:#ffd60a">+${lastHud.creditsEarned} 💎</strong></div>
-        <button class="cta-play" id="btn-restart">${fr ? 'REJOUER' : 'PLAY AGAIN'}</button>
-        <button class="sub-btn" id="btn-quit">${fr ? 'HANGAR & LABO 3D' : '3D HANGAR & LAB'}</button>
+    <div class="modal-backdrop interactive">
+      <div class="modal-card" style="border-color:${won ? '#00ff88' : '#ff2a54'}">
+        <h2 style="color:${won ? '#00ff88' : '#ff2a54'}">
+          ${won ? (isFr ? '🏆 VICTOIRE !' : '🏆 VICTORY!') : isFr ? '☠️ DÉFAITE' : '☠️ DEFEAT'}
+        </h2>
+        <div class="item-desc">${isFr ? 'Vainqueur :' : 'Winner:'} <strong>${hud.winnerName ?? ''}</strong></div>
+
+        <div class="stat-row"><span>K.O.</span><strong>${hud.matchStats.kos}</strong></div>
+        <div class="stat-row"><span>Ring-Outs</span><strong>${hud.matchStats.ringOuts}</strong></div>
+        <div class="stat-row"><span>Clashes / Parades</span><strong>${hud.matchStats.clashes} / ${hud.matchStats.perfectParries}</strong></div>
+        ${
+          r
+            ? `
+          <div class="stat-row"><span>XP</span><strong style="color:#00f5ff">+${r.xpGained} XP ${r.leveledUp ? `🎉 LV.${r.newLevel}!` : ''}</strong></div>
+          <div class="stat-row"><span>Q-Crédits</span><strong style="color:#ffd60a">+${r.creditsGained} 💎</strong></div>
+          ${r.newlyUnlockedAchievements.length > 0 ? `<div class="pill gold">🏆 ${r.newlyUnlockedAchievements.map((a) => (isFr ? a.titleFr : a.titleEn)).join(' • ')}</div>` : ''}
+        `
+            : ''
+        }
+
+        <button class="play-cta" id="btn-rematch">${isFr ? 'REVANCHE IMMÉDIATE →' : 'REMATCH NOW →'}</button>
+        <button class="tab-btn" id="btn-menu">${isFr ? 'ARSENAL & MENU' : 'ARSENAL & MENU'}</button>
       </div>
     </div>
   `;
 }
 
 function render(): void {
-  uiRoot.innerHTML =
-    lastHud.phase === 'showcase' ? renderShowcaseMenu() : renderCombatHud();
-  wireUiEvents();
+  uiRoot.innerHTML = hud.screen === 'showcase' ? renderMenu() : renderFightHud();
+  wireEvents();
 }
 
-function wireUiEvents(): void {
-  document.getElementById('btn-music')?.addEventListener('click', () => {
-    updateAndSave({ ...profile, musicEnabled: !profile.musicEnabled });
-  });
-  document.getElementById('btn-cam')?.addEventListener('click', toggleCameraMode);
-  document.getElementById('btn-hud-cam')?.addEventListener('click', toggleCameraMode);
-  document.getElementById('btn-lang')?.addEventListener('click', () => {
-    updateAndSave({ ...profile, lang: profile.lang === 'fr' ? 'en' : 'fr' });
-  });
+function wireEvents(): void {
+  const click = () => audio.playSfx('ui_click', 0.45);
 
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => {
     b.addEventListener('click', () => {
-      selectedMode = b.dataset.mode as GameMode;
+      click();
+      selectedMode = b.dataset.mode as FightMode;
       render();
     });
   });
 
-  document.getElementById('btn-play')?.addEventListener('click', () => {
+  document.getElementById('btn-start')?.addEventListener('click', () => {
+    click();
     activeDrawer = 'none';
-    audio.playSfx('dash', 0.55);
-    engine.startMission(selectedMode);
+    lastRewards = null;
+    engine.startMode(selectedMode);
   });
 
-  document.getElementById('btn-hangar')?.addEventListener('click', () => {
-    activeDrawer = 'hangar';
-    previewSkinId = profile.selectedSkin;
+  const openDrawer = (d: typeof activeDrawer) => {
+    click();
+    activeDrawer = d;
     render();
-  });
+  };
+  document.getElementById('tab-weapons')?.addEventListener('click', () => openDrawer('weapons'));
+  document.getElementById('chip-weapon')?.addEventListener('click', () => openDrawer('weapons'));
+  document.getElementById('tab-fighters')?.addEventListener('click', () => openDrawer('fighters'));
+  document.getElementById('chip-fighter')?.addEventListener('click', () => openDrawer('fighters'));
+  document.getElementById('tab-arenas')?.addEventListener('click', () => openDrawer('arenas'));
+  document.getElementById('chip-arena')?.addEventListener('click', () => openDrawer('arenas'));
+  document.getElementById('tab-progress')?.addEventListener('click', () => openDrawer('progress'));
+  document.getElementById('btn-progress')?.addEventListener('click', () => openDrawer('progress'));
+  document.getElementById('btn-settings')?.addEventListener('click', () => openDrawer('settings'));
+  document.getElementById('btn-close-drawer')?.addEventListener('click', () => openDrawer('none'));
 
-  document.getElementById('btn-lab')?.addEventListener('click', () => {
-    activeDrawer = 'lab';
-    render();
+  // Weapons equip & unlock
+  document.querySelectorAll<HTMLButtonElement>('[data-equip-weapon]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      click();
+      updateSave({ ...save, selectedWeapon: b.dataset.equipWeapon as WeaponId });
+    });
   });
-
-  document.getElementById('btn-close-drawer')?.addEventListener('click', () => {
-    activeDrawer = 'none';
-    engine.updateProfile(profile);
-    render();
-  });
-
-  // Clicking any skin card previews the 3D human character LIVE on the turntable!
-  document.querySelectorAll<HTMLElement>('[data-preview-skin]').forEach((card) => {
-    card.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).tagName === 'BUTTON') return;
-      const id = card.dataset.previewSkin as OperativeId;
-      previewSkinId = id;
-      engine.updateProfile({ ...profile, selectedSkin: id });
-      render();
+  document.querySelectorAll<HTMLButtonElement>('[data-buy-weapon]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = b.dataset.buyWeapon as WeaponId;
+      const w = getWeapon(id);
+      if (save.credits < w.unlockCost) return;
+      audio.playSfx('parry', 0.65);
+      updateSave({
+        ...save,
+        credits: save.credits - w.unlockCost,
+        unlockedWeapons: Array.from(new Set([...save.unlockedWeapons, id])),
+        selectedWeapon: id,
+      });
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>('[data-equip-skin]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.equipSkin as OperativeId;
-      previewSkinId = id;
-      audio.playSfx('pickup', 0.55);
-      updateAndSave({ ...profile, selectedSkin: id });
+  // Weapon Finish skins
+  document.querySelectorAll<HTMLButtonElement>('[data-finish]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const id = b.dataset.finish as WeaponFinishId;
+      const fin = WEAPON_FINISHES.find((f) => f.id === id);
+      if (!fin) return;
+      if (save.unlockedFinishes.includes(id)) {
+        click();
+        updateSave({ ...save, selectedWeaponFinish: id });
+      } else if (save.credits >= fin.cost) {
+        audio.playSfx('parry', 0.65);
+        updateSave({
+          ...save,
+          credits: save.credits - fin.cost,
+          unlockedFinishes: Array.from(new Set([...save.unlockedFinishes, id])),
+          selectedWeaponFinish: id,
+        });
+      }
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>('[data-buy-skin]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.buySkin as OperativeId;
-      const skin = getSkinById(id);
-      if (profile.credits < skin.creditCost) return;
-      audio.playSfx('upgrade', 0.65);
-      previewSkinId = id;
-      updateAndSave({
-        ...profile,
-        credits: profile.credits - skin.creditCost,
-        purchasedSkins: Array.from(new Set([...profile.purchasedSkins, id])),
+  // Fighter Skins equip & unlock
+  document.querySelectorAll<HTMLButtonElement>('[data-equip-skin]').forEach((b) => {
+    b.addEventListener('click', () => {
+      click();
+      updateSave({ ...save, selectedSkin: b.dataset.equipSkin as OperativeId });
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-buy-skin]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const id = b.dataset.buySkin as OperativeId;
+      const s = getSkinById(id);
+      if (save.credits < s.creditCost) return;
+      audio.playSfx('parry', 0.65);
+      updateSave({
+        ...save,
+        credits: save.credits - s.creditCost,
+        unlockedSkins: Array.from(new Set([...save.unlockedSkins, id])),
         selectedSkin: id,
       });
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>('[data-buy-lab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.buyLab as (typeof LAB_UPGRADES)[number]['id'];
-      const u = LAB_UPGRADES.find((x) => x.id === id);
-      if (!u) return;
-      const lvl = profile.labLevels[id] ?? 0;
-      const cost = labCost(u, lvl);
-      if (lvl >= u.maxLevel || profile.credits < cost) return;
-      audio.playSfx('upgrade', 0.65);
-      updateAndSave({
-        ...profile,
-        credits: profile.credits - cost,
-        labLevels: { ...profile.labLevels, [id]: lvl + 1 },
+  // Arenas equip & unlock
+  document.querySelectorAll<HTMLButtonElement>('[data-equip-arena]').forEach((b) => {
+    b.addEventListener('click', () => {
+      click();
+      updateSave({ ...save, selectedArena: b.dataset.equipArena as ArenaId });
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-buy-arena]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const id = b.dataset.buyArena as ArenaId;
+      const a = getArenaDef(id);
+      if (save.credits < a.unlockCost) return;
+      audio.playSfx('parry', 0.65);
+      updateSave({
+        ...save,
+        credits: save.credits - a.unlockCost,
+        unlockedArenas: Array.from(new Set([...save.unlockedArenas, id])),
+        selectedArena: id,
       });
     });
   });
 
-  // Combat HUD controls
-  bindJoystick(
-    document.getElementById('joy-zone'),
-    document.getElementById('joy-knob')
-  );
-  document.getElementById('btn-dash')?.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    engine.triggerDash();
-  });
-  document.getElementById('btn-shield')?.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    engine.triggerKinesisShield();
-  });
-  document.getElementById('btn-blade')?.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    engine.triggerCyberBlade();
-  });
-  document.getElementById('btn-emp')?.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    engine.triggerEmpUltimate();
-  });
-  document.getElementById('btn-pause')?.addEventListener('click', () => engine.togglePause());
-  document.getElementById('btn-resume')?.addEventListener('click', () => engine.togglePause());
-  document.getElementById('btn-restart')?.addEventListener('click', () => {
-    engine.startMission(selectedMode);
-  });
-  document.getElementById('btn-quit')?.addEventListener('click', () => {
-    activeDrawer = 'none';
-    engine.returnToShowcase();
+  // Claim Daily Mission rewards
+  document.querySelectorAll<HTMLButtonElement>('[data-claim-mission]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const id = b.dataset.claimMission!;
+      const mission = save.dailyMissions.find((m) => m.id === id);
+      if (!mission || mission.claimed || mission.progress < mission.target) return;
+      audio.playSfx('parry', 0.7);
+      let xp = save.xp + mission.rewardXp;
+      let level = save.level;
+      let credits = save.credits + mission.rewardCredits;
+      while (xp >= xpForNextLevel(level)) {
+        xp -= xpForNextLevel(level);
+        level += 1;
+        credits += 100;
+      }
+      updateSave({
+        ...save,
+        xp,
+        level,
+        credits,
+        dailyMissions: save.dailyMissions.map((m) =>
+          m.id === id ? { ...m, claimed: true } : m
+        ),
+      });
+    });
   });
 
-  document.querySelectorAll<HTMLElement>('[data-upgrade]').forEach((card) => {
-    card.addEventListener('click', () => {
-      engine.chooseUpgrade(card.dataset.upgrade as RogueliteUpgradeId);
+  // Settings
+  document.getElementById('opt-music')?.addEventListener('click', () => {
+    updateSave({ ...save, musicEnabled: !save.musicEnabled });
+  });
+  document.getElementById('opt-sfx')?.addEventListener('click', () => {
+    updateSave({ ...save, sfxEnabled: !save.sfxEnabled });
+  });
+  document.getElementById('opt-lang')?.addEventListener('click', () => {
+    updateSave({ ...save, lang: save.lang === 'fr' ? 'en' : 'fr' });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((b) => {
+    b.addEventListener('click', () => {
+      click();
+      updateSave({ ...save, quality: b.dataset.quality as GraphicsQuality });
+    });
+  });
+
+  // Fighting HUD Controls
+  bindJoystick(document.getElementById('joy-pad'), document.getElementById('joy-thumb'));
+
+  document.getElementById('act-light')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    engine.actionLight('p1');
+  });
+  document.getElementById('act-heavy')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    engine.actionHeavy('p1');
+  });
+  document.getElementById('act-special')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    engine.actionSpecial('p1');
+  });
+  document.getElementById('act-jump')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    engine.actionJump('p1');
+  });
+  document.getElementById('act-dash')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    engine.actionDash('p1');
+  });
+
+  const blkBtn = document.getElementById('act-block');
+  if (blkBtn) {
+    blkBtn.onpointerdown = (e) => {
+      e.preventDefault();
+      engine.p1Input.blocking = true;
+    };
+    const endBlk = () => {
+      engine.p1Input.blocking = false;
+    };
+    blkBtn.onpointerup = endBlk;
+    blkBtn.onpointercancel = endBlk;
+    blkBtn.onpointerleave = endBlk;
+  }
+
+  document.getElementById('btn-pause')?.addEventListener('click', () => engine.togglePause());
+  document.getElementById('btn-resume')?.addEventListener('click', () => engine.togglePause());
+  document.getElementById('btn-rematch')?.addEventListener('click', () => {
+    lastRewards = null;
+    engine.startMode(selectedMode);
+  });
+  document.getElementById('btn-menu')?.addEventListener('click', () => {
+    activeDrawer = 'none';
+    engine.returnToMenu();
+  });
+
+  // Training quick weapon & AI toggles
+  document.getElementById('btn-toggle-aggro')?.addEventListener('click', () => {
+    engine.toggleTrainingAggro();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-train-wep]').forEach((b) => {
+    b.addEventListener('click', () => {
+      engine.switchTrainingWeapon(b.dataset.trainWep as WeaponId);
     });
   });
 }

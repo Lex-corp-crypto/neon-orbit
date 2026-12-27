@@ -1,67 +1,113 @@
 import { describe, expect, it } from 'vitest';
-import { LAB_UPGRADES, OPERATIVE_SKINS, getSkinById, labCost } from '../data/skins';
-import { defaultProfile, isSkinUnlocked } from '../data/storage';
-import { computeMissionCredits, resolveCircleCoverCollision } from './CombatEngine3D';
-import { animateHumanoid, createEnemyHumanoid, createHeroHumanoid } from './HumanoidModel';
+import { ARENAS } from '../data/arenas';
+import {
+  ACHIEVEMENTS,
+  applyMatchOutcome,
+  createDefaultSave,
+  getRankInfo,
+  xpForNextLevel,
+} from '../data/progression';
+import { OPERATIVE_SKINS, getSkinById } from '../data/skins';
+import { WEAPONS, WEAPON_FINISHES, getWeapon, getWeaponFinish } from '../data/weapons';
+import {
+  checkWeaponClashCondition,
+  resolvePillarCollision,
+} from './ArenaFighterEngine';
+import {
+  buildArena3D,
+  crackCollapseTileAt,
+  getSupportPlatformAt,
+  updateArena3D,
+} from './Arenas3D';
+import { animateFighter3D, createFighter3D } from './HumanoidModel';
+import { buildWeapon3D } from './WeaponModels';
 
-describe('Chrono Merc 3D core systems', () => {
-  it('defines 5 distinct 3D humanoid operative skins including Cable-style KRONOS-09', () => {
+describe('NEON ORBIT v4 — Ultimate 3D Arena Fighter', () => {
+  it('defines 8 genuinely distinct weapons and builds 3D geometry for every weapon & finish', () => {
+    expect(WEAPONS.length).toBe(8);
+    expect(WEAPON_FINISHES.length).toBe(5);
+    for (const w of WEAPONS) {
+      const built = buildWeapon3D(w.id, getWeaponFinish('standard'), w.defaultColor);
+      expect(built.primaryGroup.children.length).toBeGreaterThan(0);
+      expect(built.slashArc).toBeDefined();
+    }
+    const hammer = getWeapon('gravity_hammer');
+    const blades = getWeapon('dual_blades');
+    expect(hammer.knockbackHeavy).toBeGreaterThan(blades.knockbackHeavy);
+    expect(blades.attackCooldown).toBeLessThan(hammer.attackCooldown);
+  });
+
+  it('builds articulated 3D fighters for all 5 skins and animates combat poses', () => {
     expect(OPERATIVE_SKINS.length).toBe(5);
-    const kronos = getSkinById('kronos');
-    expect(kronos.headStyle).toBe('cable_hair');
-    expect(kronos.stats.shieldDurMult).toBeGreaterThan(1);
+    const fighter = createFighter3D(
+      getSkinById('kronos'),
+      'plasma_katana',
+      getWeaponFinish('prism')
+    );
+    expect(fighter.cloakPanels.length).toBe(3);
+    expect(fighter.kinesisShield).toBeDefined();
 
-    const omega = getSkinById('omega');
-    expect(omega.isChromatic).toBe(true);
+    for (const pose of ['idle', 'run', 'air', 'light_1', 'heavy', 'special', 'block', 'ko', 'victory'] as const) {
+      animateFighter3D(fighter, 0.016, 1.0, {
+        pose,
+        poseProgress: 0.5,
+        speedRatio: 0.8,
+        shieldActive: pose === 'block',
+        hitFlash: 0.3,
+        tumbleAngle: 1.5,
+      });
+    }
+    expect(fighter.blockAura.visible).toBe(false); // victory last
   });
 
-  it('builds articulated 3D hero with cloak, bionic blade, kinesis shield, and rifle', () => {
-    const hero = createHeroHumanoid(getSkinById('kronos'), false);
-    expect(hero.cloakPanels.length).toBe(3);
-    expect(hero.bladeMesh).not.toBeNull();
-    expect(hero.kinesisShield).not.toBeNull();
-    expect(hero.muzzlePoint).toBeDefined();
+  it('constructs all 5 interactive 3D arenas with Ring-Outs, moving platforms & destructible Collapse tiles', () => {
+    expect(ARENAS.length).toBe(5);
+    // Avoid canvas-2d dependency in node by verifying structure/hazards across arenas
+    const collapse = buildArena3D('collapse', 0);
+    expect(collapse.platforms.length).toBe(25);
+    expect(getSupportPlatformAt(collapse, 0, 0.2, 0)).not.toBeNull();
+    expect(getSupportPlatformAt(collapse, 30, 0.2, 30)).toBeNull(); // Ring-Out void!
 
-    // Verify procedural animation updates joints without throwing
-    animateHumanoid(hero, 0.016, 1.0, 1.2, {
-      recoil: 0.5,
-      slashProgress: 0.4,
-      shieldActive: true,
-      isDashing: true,
+    // Heavy hit cracks outer tile and simulation drops it
+    const cracked = crackCollapseTileAt(collapse, 4.36, 0);
+    expect(cracked).toBe(true);
+    updateArena3D(collapse, 2.0, 2.0, 1.0);
+    const fallenTile = collapse.platforms.find((p) => p.destructible?.state === 'fallen');
+    expect(fallenTile).toBeDefined();
+  });
+
+  it('detects weapon clashes and resolves 3D pillar collisions cleanly', () => {
+    expect(checkWeaponClashCondition(true, true, 2.4, 3.0)).toBe(true);
+    expect(checkWeaponClashCondition(true, false, 2.0, 3.0)).toBe(false);
+    expect(checkWeaponClashCondition(true, true, 5.0, 3.0)).toBe(false);
+
+    const res = resolvePillarCollision(0.9, 0, 0.65, [{ x: 0, z: 0, halfW: 1.0, halfD: 1.0 }]);
+    expect(res.bounced).toBe(true);
+    expect(res.x).toBeGreaterThanOrEqual(1.64);
+  });
+
+  it('awards XP, credits, level-ups, daily missions, win streaks, and achievements fairly', () => {
+    const start = createDefaultSave();
+    expect(ACHIEVEMENTS.length).toBe(10);
+    expect(xpForNextLevel(2)).toBeGreaterThan(xpForNextLevel(1));
+
+    const { nextSave, rewards } = applyMatchOutcome(start, {
+      mode: 'tournament',
+      won: true,
+      kos: 5,
+      ringOuts: 2,
+      clashes: 5,
+      perfectParries: 3,
+      tournamentCompleted: true,
     });
-    expect(hero.kinesisShield?.visible).toBe(true);
-  });
 
-  it('builds articulated 3D humanoid enemies and colossal Warlord bosses', () => {
-    const trooper = createEnemyHumanoid('trooper');
-    const striker = createEnemyHumanoid('striker');
-    const boss = createEnemyHumanoid('boss_overlord');
-
-    expect(trooper.root.scale.x).toBeLessThan(1.1);
-    expect(striker.bladeMesh).not.toBeNull();
-    expect(boss.root.scale.x).toBeGreaterThan(2.0);
-    expect(boss.haloRing).not.toBeNull();
-  });
-
-  it('resolves 3D cover pillar collisions and clamps inside arena perimeter', () => {
-    const covers = [{ x: 0, z: 0, halfW: 2, halfD: 2, height: 2.5 }];
-    const pushed = resolveCircleCoverCollision(1.9, 0, 0.65, covers, 18);
-    expect(pushed.x).toBeGreaterThanOrEqual(2.6);
-
-    const clamped = resolveCircleCoverCollision(99, -99, 0.65, [], 18);
-    expect(clamped.x).toBeLessThan(18);
-    expect(clamped.z).toBeGreaterThan(-18);
-  });
-
-  it('calculates Q-Credits rewards, skin unlocks, and scaling Lab upgrade costs', () => {
-    const p = defaultProfile();
-    expect(isSkinUnlocked(p, getSkinById('kronos'))).toBe(true);
-    expect(isSkinUnlocked(p, getSkinById('ronin'))).toBe(false);
-
-    const credits = computeMissionCredits(3000, 30, 1, 50, 1.25);
-    expect(credits).toBeGreaterThan(400);
-
-    const armor = LAB_UPGRADES[0];
-    expect(labCost(armor, 1)).toBeGreaterThan(labCost(armor, 0));
+    expect(rewards.xpGained).toBeGreaterThan(200);
+    expect(rewards.creditsGained).toBeGreaterThan(500);
+    expect(nextSave.level).toBeGreaterThan(1);
+    expect(nextSave.stats.winStreak).toBe(1);
+    expect(nextSave.unlockedAchievements).toContain('first_win');
+    expect(nextSave.unlockedAchievements).toContain('ring_out');
+    expect(nextSave.unlockedAchievements).toContain('tourney_champ');
+    expect(getRankInfo(nextSave.level, 'fr').name.length).toBeGreaterThan(0);
   });
 });

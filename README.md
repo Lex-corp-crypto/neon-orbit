@@ -1,37 +1,38 @@
 <div align="center">
 
-# 🦾 CHRONO MERC 3D *(v3.0 — Three.js + Capacitor)*
+# ⚔️ NEON ORBIT — THE ULTIMATE 3D ARENA FIGHTING GAME
 
-### True 3D Third-Person Cyber-Mercenary Action Shooter for **iOS**, **Android** & **WebGL**
+### Physics-Based 3D Arena Fighter for **iOS**, **Android** & **WebGL** *(Three.js + Capacitor)*
 
 [![CI/CD Build](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml/badge.svg)](https://github.com/Lex-corp-crypto/neon-orbit/actions/workflows/ci-release.yml)
 [![Play 3D Live](https://img.shields.io/badge/🎮_JOUER_EN_3D-WebGL_Live-00F5FF?style=for-the-badge&labelColor=050712)](https://lex-corp-crypto.github.io/neon-orbit/)
 [![Android APK](https://img.shields.io/badge/🤖_Android-Télécharger_APK_3D-3DDC84?style=for-the-badge&labelColor=050712)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
 [![iOS IPA](https://img.shields.io/badge/🍎_iOS-Télécharger_IPA_3D-FFFFFF?style=for-the-badge&labelColor=050712)](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
 
-**Incarne un cyber-mercenaire humain 3D articulé (inspiré de Cable dans Deadpool 2 : œil bionique lumineux, bras mécanique en chrome, poncho tactique animé, fusil Chrono-Pulse & bouclier Kinésis qui renvoie les tirs) dans une arène cyberpunk 3D avec ombres dynamiques et bande-son Synthwave.**
+**Easy to play. Hard to master. Impossible to stop playing.**  
+*Évolution 3D du combat d'arène physique avec combattants humains 3D articulés (style cyber-mercenaire), 8 armes uniques, 5 arènes interactives, clashes d'armes, parades parfaites, Ring-Out, 7 modes de jeu et bande-son industrielle dynamique.*
 
 </div>
 
 ---
 
-## 🔥 Fonctionnalités 3D
+## 🔥 Features
 
-| Système | Détails |
+| Pilier | Contenu Implémenté |
 | :--- | :--- |
-| **🦾 Héros Humains 3D Articulés (5 Skins)** | **KRONOS-09** *(style Cable : cheveux gris balayés, œil bionique cyan à flare optique, bras mécanique chromé, poncho flottant)*, **RONIN-X** *(Cyber-Samouraï écarlate)*, **VALKYRIE-7** *(Exo-Commando or & blanc)*, **PHANTOM-ZERO** *(Assassin du Néant)* et **OMEGA-PRIME** *(légendaire chromatique avec halo chrono)*. **Rotation 360° en direct dans le Hangar 3D !** |
-| **🛡️ Pouvoirs Signatures (Style Cable)** | **Bouclier Kinésis 3D** *(absorbe et renvoie les tirs ennemis x2.2)*, **Chrono-Dash** *(hologrammes 3D)*, **Lame Bionique** *(fauchage corps-à-corps qui coupe les balles)* et **Chrono-EMP Nova**. |
-| **🌆 Arène Cyberpunk 3D + Couverture** | Toit futuriste entouré de 28 gratte-ciels néon, pluie cybernétique 3D, 8 piliers de couverture réels, caméra **3e Personne Épaule** ou **Tactique 3D** basculable en direct. |
-| **👾 Soldats Humains 3D & 3 Warlords Boss** | Cyber-Troopers, Cyber-Ninjas doubles katanas, Heavy Enforcers & 3 Boss géants articulés (**GENERAL VEX**, **CHRONO REAPER**, **APEX OVERLORD**). |
-| **🎵 Audio Synthwave + Labo Permanent** | Musique Synthwave 124 BPM + thème Boss 142 BPM + 9 SFX + 5 améliorations permanentes au Labo + 8 cartes roguelite entre vagues. |
+| **⚔️ Combat Physique 3D** | Mouvements 3D fluides, double saut, combat aérien, projections & **Ring-Out mortels**, rebonds muraux, **Clashes d'armes** avec freeze-frame & étincelles, **Parade Parfaite** qui étourdit l'attaquant, Brise-Garde sur coups lourds, **K.O. Ragdoll en Slow-Motion**. |
+| **🔫 8 Armes Uniques + 5 Finitions** | **Katana Plasma** (*Iaido Éclair*), **Lames Doubles** (*Cyclone*), **Marteau Gravité** (*Onde Sismique*), **Lance Éclair** (*Javelot Foudre*), **Fusil Chrono-Pulse** (*Bouclier Kinésis réflecteur*), **Arc Énergétique** (*Salve Stellaire*), **Boomerang Quantique** (*rebond + retour*), **Canon Graviton** (*Singularité 3D qui aspire puis éjecte !*). |
+| **🌌 5 Arènes 3D Interactives** | **THE VOID** (Ring-Out cosmique), **THE NEON DISTRICT** (plateformes hautes, piliers, skyline 3D), **THE REACTOR** (plateformes mobiles & ondes de choc à sauter), **THE COLLAPSE** (dalles destructibles qui s'effondrent !), **THE ABYSS** (brouillard dense, projecteurs & geysers violets). |
+| **🎮 7 Modes de Jeu Complets** | **Duel 1v1 (BO3)**, **Tournoi (4 Rounds)**, **Survie**, **Arène Chaos** (bonus & météores), **Défi Boss** (3 Warlords géants), **Multijoueur Local 2J**, et **Entraînement** (changement d'arme à la volée & IA réglable). |
+| **🎵 OST Dynamique Originale & 14 SFX** | Bande-son originale *Dark Industrial Techno / Synthwave* avec fondus fluides (**Menu → Combat → Haute Tension / Basse Vie → Victoire / Défaite**) + 14 bruitages de combat sur mesure. |
+| **🏆 Progression & Mobile-First** | Niveaux & Rangs XP, **Q-Crédits**, séries de victoires, **3 Missions Quotidiennes**, **10 Succès**, contrôles tactiles ergonomiques + réglages de **Qualité Graphique (`LOW / MEDIUM / HIGH`)** pour 60 FPS sur smartphone. |
 
 ---
 
-## 📲 Jouer & Télécharger (iOS, Android, Web)
+## 📲 Jouer & Télécharger
 
-- **🌐 Web & iOS Safari PWA (instantané) :** https://lex-corp-crypto.github.io/neon-orbit/
-- **🤖 Android (`.apk`) :** Télécharge `chrono-merc-3d-android.apk` depuis [**Releases → Latest**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest).
-- **🍎 iOS (`.ipa` / Xcode) :** Télécharge `chrono-merc-3d-ios-unsigned.ipa` depuis [**Releases**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest) ou ouvre `ios/App/App.xcworkspace` dans Xcode.
+- **🌐 WebGL & iOS Safari PWA :** https://lex-corp-crypto.github.io/neon-orbit/
+- **🤖 Android (`.apk`) & 🍎 iOS (`.ipa`) :** [**GitHub Releases → Latest (`v4.0.0`)**](https://github.com/Lex-corp-crypto/neon-orbit/releases/latest)
 
 ## 🛠️ Développement Local
 

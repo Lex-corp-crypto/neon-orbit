@@ -1,10 +1,10 @@
 {
-  "name": "Chrono Merc 3D — Cyber Action",
-  "short_name": "Chrono Merc 3D",
+  "name": "NEON ORBIT — 3D Arena Fighter",
+  "short_name": "NEON ORBIT",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#050712",
   "theme_color": "#00F5FF",
-  "description": "True 3D Third-Person Cyber-Mercenary Action Shooter for iOS, Android & Web"
+  "description": "The Ultimate 3D Physics-Based Arena Fighting Game for iOS, Android & WebGL"
 }

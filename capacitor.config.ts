@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.lexcorp.chronomerc3d',
-  appName: 'Chrono Merc 3D',
+  appName: 'NEON ORBIT',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
